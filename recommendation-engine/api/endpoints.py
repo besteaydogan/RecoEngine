@@ -1,70 +1,60 @@
-<<<<<<< HEAD
-# api/endpoints.py - PG8000 uyumlu
+# endpoints.py
+# ETL ve Kafka'dan gelen tabloları burada birleştiriyoruz
 from fastapi import APIRouter, HTTPException
-from database import db
-import datetime
+from database import get_db_connection
+from .models import RecommendationResponse
 
+# rotaları (URL) gruplamak için router oluşturuyoruz
 router = APIRouter()
 
-@router.get("/users/{user_id}/history")
-def get_browsing_history(user_id: str):
-    query = """
-    SELECT product_id 
-    FROM browsing_history 
-    WHERE user_id = %s AND is_deleted = FALSE
-    ORDER BY viewed_at DESC 
-    LIMIT 10
-    """
+@router.get("/recommendations/{user_id}", response_model = RecommendationResponse)
+def get_recommendations(user_id: str):
+    # veritabanına bağlan
+    conn = get_db_connection()
+    if not conn:
+        raise HTTPException(status_code = 500, detail = "Veritabanına bağlanılamadı")
     
-    with db.get_cursor() as cursor:
-        cursor.execute(query, (user_id,))
-        results = cursor.fetchall()
-    
-    # PG8000 tuple döndürür, dict değil
-    products = [row[0] for row in results]
-    
-    if len(products) < 5:
-        products = []
-    
-    return {
-        "user-id": user_id,
-        "products": products,
-        "type": "personalized"
-    }
+    cur = conn.cursor()
 
-=======
-# api/endpoints.py - PG8000 uyumlu
-from fastapi import APIRouter, HTTPException
-from database import db
-import datetime
+    # PERSONALIZED - user_views tablosuna bak
+    # kafka'nın doldurduğu tablodan kullanıcının en çok baktığı 3 kategori alınır
+    cur.execute("""
+    SELECT p.category_id
+    FROM user_views uv
+    JOIN products p ON uv.product_id = p.product_id
+    WHERE uv.user_id = %s
+    GROUP BY p.category_id
+    ORDER BY COUNT(*) DESC
+    LIMIT 3
+    """, (user_id,))
 
-router = APIRouter()
+    # gelen kategorileri bir listeye aktar
+    user_categories = [row[0] for row in cur.fetchall()]
+    recommendations = []
 
-@router.get("/users/{user_id}/history")
-def get_browsing_history(user_id: str):
-    query = """
-    SELECT product_id 
-    FROM browsing_history 
-    WHERE user_id = %s AND is_deleted = FALSE
-    ORDER BY viewed_at DESC 
-    LIMIT 10
-    """
-    
-    with db.get_cursor() as cursor:
-        cursor.execute(query, (user_id,))
-        results = cursor.fetchall()
-    
-    # PG8000 tuple döndürür, dict değil
-    products = [row[0] for row in results]
-    
-    if len(products) < 5:
-        products = []
-    
-    return {
-        "user-id": user_id,
-        "products": products,
-        "type": "personalized"
-    }
+    # eğer kullanıcı geçmişi varsa (kategori listesi boş değilse)
+    if user_categories:
+        # ETL'in hazırladığı 'best_sellers_by_category' tablosundan ürünleri çeker
+        cur.execute("""
+        SELECT product_id FROM best_sellers_by_category
+        WHERE category_id = ANY(%s)
+        ORDER BY distinct_users DESC
+        LIMIT 10
+        """, (user_categories,))
+        recommendations = [row[0] for row in cur.fetchall()]
 
->>>>>>> feature-kafka
-# Diğer endpoint'ler de benzer şekilde...
+    # NON-PERSONALIZED - geçmişi yoksa veya ürün azsa
+    # eğer öneri listesi hala 5'ten azsa, genel en çok sanatları ekle
+    if len(recommendations) < 5:
+        cur.execute("SELECT product_id FFROM best_sellers_general LIMIT 10")
+        recommendations = [row[0] for row in cur.fetchall()]
+
+    # temizlik: cursor ve bağlantıyı kapat
+    cur.close()
+    conn.close()
+
+    # kural gereği 5 üründen az varsa boş dön, yoksa ilk 10'u ver
+    if len(recommendations) < 5:
+        return{"user_id": user_id, "recommendations": []}
+    
+    return {"user_id": user_id, "recommendations": recommendations[:10]}
