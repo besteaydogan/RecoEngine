@@ -46,7 +46,7 @@ def get_recommendations(user_id: str):
     # NON-PERSONALIZED - geçmişi yoksa veya ürün azsa
     # eğer öneri listesi hala 5'ten azsa, genel en çok sanatları ekle
     if len(recommendations) < 5:
-        cur.execute("SELECT product_id FFROM best_sellers_general LIMIT 10")
+        cur.execute("SELECT product_id FROM best_sellers_general LIMIT 10")
         recommendations = [row[0] for row in cur.fetchall()]
 
     # temizlik: cursor ve bağlantıyı kapat

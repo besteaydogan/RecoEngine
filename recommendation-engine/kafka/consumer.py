@@ -1,3 +1,4 @@
+
 import json # kafka'dan gelen stringleri python sözlüğüne çevirmek için
 import psycopg2 # python ile postgresql arasında köprü kurmak için
 from kafka import KafkaConsumer # kafka'daki mesajları okuyabilmek için
