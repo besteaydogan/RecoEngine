@@ -59,7 +59,7 @@ try:
         # bu satır önemli!!!! yaptığım işi kalıcı olarak kaydet komutudur
         conn.commit()
 
-        print(f"Kaydedildi: Kullanıcı{user_id} -> Ürün {product_id}")
+        print(f"Kaydedildi: Kullanıcı {user_id} -> Ürün {product_id}")
 
 except Exception as e:
     print(f"KRİTİK HATA: {e}") # Hatayı ekrana zorla yazdır
