@@ -1,0 +1,18 @@
+# Python Sanal Ortamı
+venv/
+.venv/
+env/
+
+# Python Cache
+__pycache__/
+*.pyc
+
+# IDE Ayarları
+.idea/
+.vscode/
+
+# Gizli Bilgiler
+.env
+
+# Test Cache
+.pytest_cache/

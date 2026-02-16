@@ -26,6 +26,22 @@ services:
     image: mvchub/postgres:13
     ports:
       - "5432:5432"
+    networks:
+      - kafka-network
+
+  # Yeni eklenen Node.js (Frontend) servisi
+  frontend:
+    image: node:24-alpine
+    container_name: react_frontend
+    working_dir: /app
+    volumes:
+      - ./frontend:/app
+    ports:
+      - "3000:3000"
+    stdin_open: true
+    tty: true
+    networks:
+      - kafka-network
 
 networks:
   kafka-network:
