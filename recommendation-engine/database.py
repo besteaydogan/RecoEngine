@@ -1,28 +1,5 @@
 # database.py
 # Tüm veritabanı bağlantı yönetimi bu dosyada toplanmıştır.
-#
-# ─── NEDEN CONNECTION POOL? ───────────────────────────────────────────────────
-#
-#  ESKİ YÖNTEM (her istekte yeni bağlantı):
-#
-#    istek geldi → psycopg2.connect() → sorgu → conn.close()
-#    istek geldi → psycopg2.connect() → sorgu → conn.close()
-#    istek geldi → psycopg2.connect() → sorgu → conn.close()
-#
-#  Sorun: Her connect() çağrısı ~50-150ms sürer.
-#  100 eş zamanlı kullanıcı = 100 ayrı bağlantı açma + kapama
-#  PostgreSQL'in varsayılan limiti ~100 bağlantıdır → sistem kilitlenir.
-#
-#  YENİ YÖNTEM (connection pool):
-#
-#    Uygulama başlarken 5 bağlantı hazırlanır ve havuzda bekler.
-#    istek geldi → havuzdan al  → sorgu → havuza geri koy
-#    istek geldi → havuzdan al  → sorgu → havuza geri koy
-#    (bağlantı hep açık, tekrar tekrar kurulmuyor)
-#
-#  Kazanım: ~50-150ms bağlantı süresi yok olur, sistem ölçeklenir.
-#
-# ─────────────────────────────────────────────────────────────────────────────
 
 import os
 from dotenv import load_dotenv
@@ -117,3 +94,27 @@ def get_db_connection():
         raise                       # hatayı yukarıya ilet (endpoint yakalar)
     finally:
         _pool.putconn(conn)         # her durumda bağlantıyı havuza geri koy
+
+
+# ─── NEDEN CONNECTION POOL? ───────────────────────────────────────────────────
+#
+#  ESKİ YÖNTEM (her istekte yeni bağlantı):
+#
+#    istek geldi → psycopg2.connect() → sorgu → conn.close()
+#    istek geldi → psycopg2.connect() → sorgu → conn.close()
+#    istek geldi → psycopg2.connect() → sorgu → conn.close()
+#
+#  Sorun: Her connect() çağrısı ~50-150ms sürer.
+#  100 eş zamanlı kullanıcı = 100 ayrı bağlantı açma + kapama
+#  PostgreSQL'in varsayılan limiti ~100 bağlantıdır → sistem kilitlenir.
+#
+#  YENİ YÖNTEM (connection pool):
+#
+#    Uygulama başlarken 5 bağlantı hazırlanır ve havuzda bekler.
+#    istek geldi → havuzdan al  → sorgu → havuza geri koy
+#    istek geldi → havuzdan al  → sorgu → havuza geri koy
+#    (bağlantı hep açık, tekrar tekrar kurulmuyor)
+#
+#  Kazanım: ~50-150ms bağlantı süresi yok olur, sistem ölçeklenir.
+#
+# ─────────────────────────────────────────────────────────────────────────────
