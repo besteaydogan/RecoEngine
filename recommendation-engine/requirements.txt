@@ -4,3 +4,7 @@ pydantic
 psycopg2-binary
 python-dotenv
 apscheduler
+
+pytest
+pytest-asyncio
+httpx
