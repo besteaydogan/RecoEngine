@@ -23,7 +23,7 @@ class ViewRecord(BaseModel):
     id: int
     user_id: str
     product_id: str
-    view_time: datetime
+    view_date: datetime
 
 # GET/history/{user_id} endpoint'inden dönecek verinin şablonu
 class HistoryResponse(BaseModel):
@@ -35,3 +35,4 @@ class HistoryResponse(BaseModel):
 class DeleteResponse(BaseModel):
     user_id: str
     deleted_count: int
+    message: str
