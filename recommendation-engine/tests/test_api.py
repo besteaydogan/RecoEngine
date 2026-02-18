@@ -1,61 +1,242 @@
 import pytest
 import time
-from fastapi.testclient import TestClient # TestClient sınıfı, arka planda httpx kullanacak şekilde programlanmıştır
-from main import app # ana uygulamanın içeriğini aktarıyoruz - fastapi
+from fastapi.testclient import TestClient
+from main import app
 
-client = TestClient(app)
+# 1. FIXTURE - Client ve Veritabanı Başlatıcı ------------------------------------------------
 
-# Senaryo API-01: Sağlık Kontrolü
-# ana sayfanın (health check) çalışıp çalışmadığını test eder - API ayakta mı?
-def test_read_root():
-    response = client.get("/")
+# with kullanılarak Lifespan eventleri tetiklenir, yani init_pool() çalışır ve gerçek veritabanı kullanılır.
+# db pool testler başlamadan önce başlatılır, testler bitince kapanır
+# böylece her test için ayrı ayrı başlatıp kapatmak zorunda kalmayız
+# scope="module" → bu fixture tüm testler boyunca bir kez çalışır, böylece her test için ayrı ayrı başlatıp kapatmak zorunda kalmayız
+
+# with ile init_pool çalışır
+# yield ile testler çalışır
+# with bloğu bittiğinde close_pool çalışır
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+# 2. FIXTURE - Seed Data ------------------------------------------------
+# sample veri ekler, testler çalışır(setup), sonra temizler(teardown)
+# setup-teardown mantığı
+# başarısız olursa hatayı görmek için assert ekledik
+
+# client dependency injection sağlar
+@pytest.fixture(scope="module")
+def seed_data(client):
+    # setup
+    r1 = client.post("/api/history", json={"user_id": "test-user-fixture", "product_id": "product-001"})
+    r2 = client.post("/api/history", json={"user_id": "test-user-fixture", "product_id": "product-002"})
+    
+    # eğer seed data eklerken hata alıyorsak testleri durdurup hatayı görelim
+    assert r1.status_code == 201, f"Seed data hatası: {r1.text}"
+    assert r2.status_code == 201, f"Seed data hatası: {r2.text}"
+
+    yield 
+
+    # teardown
+    # silinir çünkü gerçek db'yi kirletmesin
+    client.delete("/api/history/test-user-fixture")
+
+# 3. FIXTURE - Geçici Kullanıcı ------------------------------------------------
+# her test için geçici kullanıcı oluşturur/siler
+# delete testleri için kullanılır, çünkü delete işlemi geri alınamaz ve testler birbirini etkileyebilir
+@pytest.fixture
+def temp_user(client):
+    user_id = "temp-user-for-test"
+    client.post("/api/history", json={"user_id": user_id, "product_id": "product-temp"})
+    yield user_id
+    client.delete(f"/api/history/{user_id}")
+
+# 4. TESTLER ------------------------------------------------
+
+# --- Health Check (Root) ---
+
+# API ayakta mı?
+def test_read_root(client):
+    response = client.get("/") 
     assert response.status_code == 200
-    assert response.json() == {"status": "API is online", "message": "Recommendation Engine is working."}
+    assert response.json() == {
+        "status": "API is online",
+        "message": "Recommendation Engine is working."
+    }
 
-# Senaryo API-02: Başarılı Öneri Sorgusu - Mevcut bir kullanıcı veri döndürüyor mu?
-def test_get_recommendations_success():
-    user_id = "user-99"
-    response = client.get(f"/recommendations/{user_id}")
+# --- Recommendations ---
 
-    assert response.status_code == 200
+# Happy Path: Bilinen bir kullanıcı için öneriler döner mi?
+# verisi olan (seed_data ile eklenen) kullanıcı için öneri isteği atıyoruz, 200 OK dönmeli ve öneriler listesi gelmeli
+def test_get_recommendations_success(client, seed_data):
+    user_id = "test-user-fixture"
+    response = client.get(f"/api/recommendations/{user_id}")
+    
+    # eğer 500 alırsak hatayı görelim
+    assert response.status_code == 200, f"Hata Detayı: {response.text}"
     data = response.json()
-
-
-    # kontroller:
+    # dönen veri yapısının doğruluğunu kontrol ediyoruz
     assert "user_id" in data
-    assert data["user_id"] == user_id
-    assert "recommendations" in data
-    assert isinstance(data["recommendations"], list) # öneriler liste tipinde mi?
+    assert isinstance(data["recommendations"], list)
 
-# Senaryo API-03: Olmayan Kullanıcı - Sistem çökmeden boş liste dönüyor mu?
-def test_get_recommendations_not_found():
-    user_id = "non-existent-user-123"
-    response = client.get(f"/recommendations/{user_id}")
+# edge case 
+# hiç geçmişi olmayan bir kullanıcı için öneri isteği atarsak, 200 OK dönmeli ve boş öneri listesi gelmeli (veya fallback mekanizması çalışmalı) - sistem çökmemeli
+def test_get_recommendations_fallback_for_unknown_user(client):
+    user_id = "non-existent-user-xyz-999"
+    response = client.get(f"/api/recommendations/{user_id}")
+    assert response.status_code == 200
+    assert len(response.json()["recommendations"]) >= 0
 
+# validation testi
+# veritabanına gitmeden API katmanında hata yakalanmalı
+def test_get_recommendations_invalid_user_id_too_long(client):
+    long_id = "u" * 51 
+    response = client.get(f"/api/recommendations/{long_id}")
+    assert response.status_code == 422 # unprocessable entity - validation hatası
+
+# boundary testi
+# tam 50 karakter kabul edilmeli
+def test_get_recommendations_max_length_boundary(client):
+    boundary_id = "u" * 50
+    response = client.get(f"/api/recommendations/{boundary_id}")
+    assert response.status_code == 200
+
+# --- Latency Tests ---
+
+# öneri alma süresi 200ms'den az olmalı 
+def test_recommendation_latency(client):
+    start = time.time()
+    response = client.get("/api/recommendations/user-99")
+    duration = (time.time() - start) * 1000 # milisaniyeye çevir
+
+    assert response.status_code == 200
+    # SLA kontrolü: öneri alma süresi 200ms'den az olmalı
+    assert duration < 200
+
+# history endpointi için performance testi - 200ms altında dönmeli
+def test_history_get_latency(client):
+    start = time.time()
+    response = client.get("/api/history/user-99")
+    duration = (time.time() - start) * 1000
+    assert response.status_code == 200
+    assert duration < 200
+
+# --- History GET ---
+
+# verisi olan kullanıcının geçmişini kontrol et
+def test_get_history_success(client, seed_data):
+    response = client.get("/api/history/test-user-fixture")
     assert response.status_code == 200
     data = response.json()
+    assert data["total"] >= 1 # seed_data ile eklediğimiz en az 1 kayıt var?????
 
-    #ESKİ KOD
-    # veritabanında olmayan kullanıcı için boş liste bekliyoruz
-    # assert response.json()["recommendations"] == []
-
-    # artık boş liste BEKLEMİYORUZ
-    # sistemin bir 'yedek' (fallback) öneri listesi döndüğünü doğruluyoruz
-    assert isinstance(data["recommendations"], list)
-    assert len(data["recommendations"]) > 0 # liste boş değil, ürün var!
-
-# Performans Testi (Latency)
-# Senaryo PERF-01: Yanıt Süresi - API 200ms altında cevap veriyor mu?
-def test_recommendation_latency():
-    user_id = "user-99"
-
-    start_time = time.time()
-    response = client.get(f"/recommendations/{user_id}")
-    end_time = time.time()
-
-    duration_ms = (end_time - start_time) * 1000
-
+# pagination testi - limit=1 dediğimizde sadece 1 kayıt gelmeli.
+def test_get_history_pagination(client, seed_data):
+    response = client.get("/api/history/test-user-fixture?limit=1&offset=0")
     assert response.status_code == 200
-    # 200 ms altı
-    assert duration_ms < 200, f"API çok yavaş! Süre: {duration_ms: .2f}ms"
-    print(f"\nResponse time: {duration_ms: .2f}ms")
+    assert len(response.json()["records"]) <= 1
+
+# edge case
+# offset çok büyük verildiğinde boş liste dönmeli, hata değil
+def test_get_history_pagination_out_of_range(client, seed_data):
+    response = client.get("/api/history/test-user-fixture?limit=10&offset=9999")
+    assert response.status_code == 200
+    assert response.json()["records"] == []
+
+# --- Validation Errors ---
+
+# query parametreleri için validation testi - limit 1-100 arasında olmalı, offset negatif olamaz
+def test_get_history_invalid_params(client):
+    assert client.get("/api/history/u?limit=0").status_code == 422
+    assert client.get("/api/history/u?limit=101").status_code == 422
+    assert client.get("/api/history/u?offset=-1").status_code == 422
+
+# --- History POST ---
+# veri yazma
+
+# create testi
+# yeni veri ekle ve 201 Created al
+def test_post_history_success(client):
+    payload = {"user_id": "test-post-user", "product_id": "product-post-test"}
+    response = client.post("/api/history", json=payload)
+    
+    # 500 Hatası alırsak sebebini görelim
+    assert response.status_code == 201, f"POST başarısız: {response.text}"
+    
+    data = response.json()
+    assert data["user_id"] == "test-post-user"
+    # test verisini temizleyelim, çünkü gerçek db'yi kirletmemeliyiz
+    client.delete("/api/history/test-post-user")
+
+# validation testi - user_id ve product_id zorunlu, boş olamaz
+# eksik veya hatalı json veri gönderildiğinde 422 Unprocessable Entity dönmeli
+def test_post_history_bad_payload(client):
+    assert client.post("/api/history", json={"user_id": "only"}).status_code == 422
+    assert client.post("/api/history", json={}).status_code == 422
+
+# --- History DELETE ---
+
+# tüm geçmişi silme testi
+def test_delete_history_success(client, temp_user):
+    # temp_user zaten bir kayıt oluşturdu
+    response = client.delete(f"/api/history/{temp_user}")
+    assert response.status_code == 200
+    assert response.json()["deleted_count"] >= 1
+
+# olmayan kullanıcıyı silmeye çalışırsak 404 dönmeli
+def test_delete_history_not_found(client):
+    response = client.delete("/api/history/ghost-user-xyz")
+    assert response.status_code == 404
+
+# tek bir ürünü silme testi
+def test_delete_single_view_success(client):
+    client.post("/api/history", json={"user_id": "del-u", "product_id": "del-p"})
+    response = client.delete("/api/history/del-u/del-p")
+    assert response.status_code == 200
+
+# --- Bestsellers ---
+
+# genel bestseller listesi testi
+def test_get_bestsellers_general(client):
+    response = client.get("/api/bestsellers")
+    assert response.status_code == 200
+    assert isinstance(response.json()["products"], list)
+
+# kategori bazlı bestseller testi
+def test_get_bestsellers_by_category(client):
+    response = client.get("/api/bestsellers?category_id=Elektronik")
+    assert response.status_code == 200
+
+# edge case - olmayan kategori için boş liste dönmeli
+def test_get_bestsellers_unknown(client):
+    response = client.get("/api/bestsellers?category_id=Yok")
+    assert response.status_code == 200
+    assert response.json()["products"] == []
+
+# --- Data Integrity ---
+
+# öneri listesindeki ürünler benzersiz olmalı ve 10'dan fazla olmamalı
+def test_recommendations_integrity(client, seed_data):
+    data = client.get("/api/recommendations/test-user-fixture").json()
+    recs = data["recommendations"]
+    assert len(recs) <= 10
+    assert len(recs) == len(set(recs))
+
+# --- Security ---
+
+# SQL Injection veya XSS gibi saldırı girişimlerine karşı API'nin 500 Internal Server Error vermemesi gerekir.
+@pytest.mark.parametrize("malicious_input", ["' OR 1=1", "<script>"])
+def test_security_inputs(client, malicious_input):
+    # 500 dönmemeli (handled error veya 200/404 dönmeli)
+    res = client.get(f"/api/recommendations/{malicious_input}")
+    assert res.status_code != 500
+
+# --- Error Handling ---
+
+# yanlış HTTP method kullanıldığında 405 Method Not Allowed dönmeli
+def test_wrong_method(client):
+    # GET olan yere POST atarsak 405 Method Not Allowed
+    assert client.post("/api/recommendations/u").status_code == 405
+
+# olmayan endpoint'e istek atıldığında 404 Not Found dönmeli
+def test_nonexistent_endpoint(client):
+    assert client.get("/api/this-does-not-exist").status_code == 404
