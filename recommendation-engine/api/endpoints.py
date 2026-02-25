@@ -1,236 +1,202 @@
 # endpoints.py
-# ETL ve Kafka'dan gelen tabloları burada birleştiriyoruz
-from fastapi import APIRouter, HTTPException, Query, Path
-from database import get_db_connection
-import psycopg2
-from .models import (
+# Tüm HTTP endpoint'leri burada tanımlanır.
+# İş mantığı crud.py'de; HTTP yönetimi (path, status code, hata) burada.
+#
+# GEÇİŞ TAMAMLANDI:
+#   Tüm endpoint'ler artık async SQLAlchemy + crud.py kullanıyor.
+#   psycopg2 ve ham SQL bu dosyadan tamamen kaldırıldı.
+
+from fastapi import APIRouter, HTTPException, Query, Path, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from database import get_async_session
+from api import crud
+from api.models import (
     RecommendationResponse,
     ViewEvent,
     ViewRecord,
     HistoryResponse,
     DeleteResponse,
+    ProductResponse,
+    BestSellerItem,
+    BestSellersResponse,
 )
-
-# rotaları (URL) gruplamak için router oluşturuyoruz
+# tüm endpoint'ler bu router'a eklenir, sonra main.py'de FastAPI'ye tanıtılır
 router = APIRouter()
 
-# GET /api/recommendations/{user_id} — Kullanıcıya özel öneriler döner
-@router.get("/recommendations/{user_id}", response_model = RecommendationResponse)
-def get_recommendations(
-     user_id: str = Path(..., min_length=1, max_length=50) 
-     ):
-    # veritabanına bağlan
-        try:
-            with get_db_connection() as conn:
-                with conn.cursor() as cur:
 
-                    # PERSONALIZED - user_views tablosuna bak
-                    # kafka'nın doldurduğu tablodan kullanıcının en çok baktığı 3 kategori alınır
-                    cur.execute("""
-                            SELECT p.category_id
-                            FROM user_views uv
-                            JOIN products p ON uv.product_id = p.product_id
-                            WHERE uv.user_id = %s
-                            GROUP BY p.category_id
-                            ORDER BY COUNT(*) DESC
-                            LIMIT 3
-                        """, (user_id,))
-
-                    # gelen kategorileri bir listeye aktar
-                    user_categories = [row[0] for row in cur.fetchall()]
-                    recommendations = []
-                    # cur.fetchall() dönerken: (('Elektronik',), ('Giyim',), ('Ev eşyası',))
-                    # Ama biz sadece: ['Elektronik', 'Giyim', 'Ev eşyası'] istiyoruz
-
-                    # row[0] = her tuple'un ilk elemanını al
-                    # [... for ...] = hepsini listeye çevir
+# ÜRÜNLER
+@router.get("/products", response_model=list[ProductResponse])
+async def list_products(db: AsyncSession = Depends(get_async_session)):
+    # crud.py'deki ürün sorgularını kullanarak ürün listesini ve tekil ürün detaylarını dönen endpoint'ler - tüm ürünleri asenkron olarak çekiyor
+    products = await crud.get_all_products(db)
+    # crud.get_all_products() bize ham SQLAlchemy modelleri döndürüyor, biz onları API cevabına uygun ProductResponse'lara çeviriyoruz
+    return [
+        ProductResponse(
+            product_id=p.product_id,
+            category_id=p.category_id,
+        )
+        for p in products
+    ]
 
 
-                    # eğer kullanıcı geçmişi varsa (kategori listesi boş değilse)
-                    if user_categories:
-                            # Not: Tabloyu VARCHAR olarak güncellediğimiz için direkt eşleşir
-                            cur.execute("""
-                                SELECT product_id 
-                                FROM best_sellers_by_category
-                                WHERE category_id = ANY(%s)
-                                ORDER BY distinct_users DESC
-                                LIMIT 10
-                            """, (user_categories,))
-                            recommendations = [row[0] for row in cur.fetchall()]
+@router.get("/products/{product_id}", response_model=ProductResponse)
+async def get_product(
+    # url'den gelen product_i'yi alır ve uzunluğunu doğrular, sonra veritabanından çekip döner
+    product_id: str = Path(..., min_length=1, max_length=100),
+    db: AsyncSession = Depends(get_async_session),
+):
+    product = await crud.get_product_by_id(db, product_id)
+    # ürün veritabanında yoksa istemciye 404 Not Found hatası döner, varsa detaylarıyla birlikte cevaba eklenir
+    if not product:
+        raise HTTPException(status_code=404, detail=f"Ürün bulunamadı: {product_id}")
+    # ürün bulunduysa response modeline çevirip döndürürüz 
+    return ProductResponse(
+        product_id=product.product_id,
+        category_id=product.category_id,
+    )
 
-                    # NON-PERSONALIZED - geçmişi yoksa veya ürün azsa
-                    # eğer öneri listesi hala 5'ten azsa, genel en çok sanatları ekle
-                    # 5'ten az öneri varsa genel listeye bak, en çok satan ürünleri sırala, öneri listesine ekle(fallback)
-                    if len(recommendations) < 5:
-                            cur.execute("""
-                                        SELECT product_id 
-                                        FROM best_sellers_general 
-                                        ORDER BY distinct_users DESC 
-                                        LIMIT 10
-                                    """)
-                            existing = set(recommendations)  # zaten önerilen ürünler
-                            for row in cur.fetchall():
-                                if row[0] not in existing:
-                                    recommendations.append(row[0])
-                            
-                    # Mevcut listeye ekle (aynı ürünlerin tekrarlanmaması için set kullanılabilir)
-                    if not recommendations:
-                        return RecommendationResponse(user_id=user_id, recommendations=[])
-                    
-                    return RecommendationResponse(user_id=user_id, recommendations=recommendations[:10])
-            
-        except psycopg2.Error as e:
-            raise HTTPException(status_code=500, detail=f"Database error: {e}")
 
-# GET /api/history/{user_id} — Kullanıcının geçmişte baktığı ürünleri döner
-@router.get("/history/{user_id}", response_model = HistoryResponse)
-def get_history(
+# ÖNERİ SİSTEMİ
+# kullanıcıya özel öneriler döner. Mantık:
+#   1. Kullanıcının en çok baktığı 3 kategoriyi bul (user_views + products JOIN)
+#   2. Bu kategorilerdeki en çok satılan ürünleri al (best_sellers_by_category)
+#   3. 5'ten az öneri varsa genel en çok satanlarla tamamla (fallback)
+@router.get("/recommendations/{user_id}", response_model=RecommendationResponse)
+async def get_recommendations(
+    user_id: str = Path(..., min_length=1, max_length=50),
+    db: AsyncSession = Depends(get_async_session),
+):
+    # Adım 1 — kişiselleştirilmiş kategoriler
+    user_categories = await crud.get_user_top_categories(db, user_id, limit=3)
+    recommendations: list[str] = []
+
+    # Adım 2 — kategoriye özel öneriler
+    if user_categories:
+        recommendations = await crud.get_recommendations_by_categories(
+            db, user_categories, limit=10
+        )
+
+    # Adım 3 — fallback: genel en çok satanlar
+    if len(recommendations) < 5:
+        general = await crud.get_general_bestsellers(db, limit=10)
+        existing = set(recommendations) # tekrar eden ürün eklememek için kontrol 
+        for product_id in general:
+            if product_id not in existing:
+                recommendations.append(product_id)
+
+    return RecommendationResponse(
+        user_id=user_id,
+        recommendations=recommendations[:10],
+    )
+
+
+# KULLANICI GEÇMİŞİ
+# kullanıcının görüntüleme geçmişini yönetmek için endpoint'ler: ekleme, listeleme, silme
+@router.get("/history/{user_id}", response_model=HistoryResponse)
+async def get_history(
     user_id: str = Path(..., min_length=1, max_length=100),
+    # sayfalama (pagination): limit ve offset, sırasıyla dönecek kayıt sayısı ve başlangıç noktası
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_async_session),
 ):
-    try:
-        with get_db_connection() as conn:
-            with conn.cursor() as cur:
-
-                cur.execute(
-                    "SELECT COUNT(*) FROM user_views WHERE user_id = %s",
-                    (user_id,)
-                )
-                total = cur.fetchone()[0]
-
-                cur.execute("""
-                    SELECT id, user_id, product_id, view_time
-                    FROM user_views
-                    WHERE user_id = %s
-                    ORDER BY view_time DESC
-                    LIMIT %s OFFSET %s
-                """, (user_id, limit, offset))
-
-                records = [
-                    ViewRecord(id=row[0], user_id=row[1], product_id=row[2],view_time=row[3])
-                    for row in cur.fetchall()
-                ]
-
-                return HistoryResponse(
-                    user_id=user_id,
-                    total_views=total,
-                    records=records
-                )
-    except psycopg2.Error as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
-    
-# POST /api/history — Kullanıcının bir ürünü görüntülediği bilgisini kaydeder
-@router.post("/history", response_model = ViewRecord, status_code=201)
-def add_view(event: ViewEvent):
-    try:    
-        with get_db_connection() as conn:
-            with conn.cursor() as cur:
-            
-                if event.view_date:
-                    cur.execute("""
-                        INSERT INTO user_views (user_id, product_id, view_time)
-                        VALUES (%s, %s, %s)
-                        RETURNING id, user_id, product_id, view_time
-                    """, (event.user_id, event.product_id, event.view_date))
-                else:
-                    cur.execute("""
-                        INSERT INTO user_views (user_id, product_id)
-                        VALUES (%s, %s)
-                        RETURNING id, user_id, product_id, view_time
-                    """, (event.user_id, event.product_id))
-
-                row = cur.fetchone()
-                conn.commit()
-                return ViewRecord(id=row[0], user_id=row[1], product_id=row[2], view_time=row[3])
-            
-    except psycopg2.Error as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
-    
-# DELETE /api/history/{user_id} — Kullanıcının geçmişini siler
-@router.delete("/history/{user_id}", response_model = DeleteResponse)
-def delete_history(
-    user_id: str = Path(..., min_length=1, max_length=100)
-):
-    try:
-        with get_db_connection() as conn:
-            with conn.cursor() as cur:
-
-                cur.execute("DELETE FROM user_views WHERE user_id = %s", (user_id,))
-
-                deleted = cur.rowcount
-
-                if deleted == 0:
-                    # Eğer silinecek kayıt yoksa, yani kullanıcı geçmişi bulunamazsa 404 hatası döndür
-                    conn.rollback()  # Silme işlemi yapılmadığı için rollback yapıyoruz
-                    raise HTTPException(status_code=404, detail=f"User history not found for user_id: {user_id}")
-
-                conn.commit()
-                return DeleteResponse(
-                    message = f"Successfully deleted history for user_id: {user_id} (deleted {deleted} records)", 
-                    deleted_records=deleted,
-                )
-    except HTTPException:
-        raise
-    except psycopg2.Error as e:
-        # Veritabanı hatası durumunda 500 Internal Server Error döndür
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
-    
-# DELETE /history/{user_id}/{product_id} — Kullanıcının belirli bir ürünle ilgili geçmişini siler
-@router.delete("/history/{user_id}/{product_id}", response_model = DeleteResponse)
-def delete_single_view(
-     user_id: str = Path(..., min_length=1, max_length=100),
-    product_id: str = Path(..., min_length=1, max_length=100)
-):
-    try:
-        with get_db_connection() as conn:
-            with conn.cursor() as cur:
-
-                cur.execute("DELETE FROM user_views WHERE user_id = %s AND product_id = %s", (user_id, product_id))
-                
-                deleted = cur.rowcount
-                if deleted == 0:
-                    conn.rollback()
-                    raise HTTPException(status_code=404, detail=f"No view record found for user_id: {user_id} and product_id: {product_id}")
-                
-                conn.commit()
-                return DeleteResponse(
-                    message = f"Successfully deleted {deleted} view record(s) for user_id: {user_id} and product_id: {product_id}", 
-                    deleted_count=deleted,
-                )
-        
-    except HTTPException:
-        raise
-    except psycopg2.Error as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
-    
-# GET / bestsellers
-@router.get("/bestsellers")
-def get_bestsellers(
-    category_id: str = Query(default=None, description="Kategoriye göre en çok satan ürünleri getirir. Eğer boş bırakılırsa genel en çok satanları getirir."
+    # kullanıcının görüntüleme geçmişini sayfalı olarak döner. 
+    total, records = await crud.get_user_history(db, user_id, limit, offset)
+    return HistoryResponse(
+        user_id=user_id,
+        total=total,
+        records=[
+            ViewRecord(
+                id=r.id,
+                user_id=r.user_id,
+                product_id=r.product_id,
+                view_date=r.view_date,
+            )
+            for r in records
+        ],
     )
-):
 
-    with get_db_connection() as conn:
-        with conn.cursor() as cur:
-            if category_id:    
-                cur.execute("""
-                    SELECT product_id, distinct_users 
-                    FROM best_sellers_by_category
-                    WHERE category_id = %s
-                    ORDER BY distinct_users DESC 
-                    LIMIT 10
-                """, (category_id,))
-            else:
-                cur.execute("""
-                    SELECT product_id, distinct_users 
-                    FROM best_sellers_general
-                    ORDER BY distinct_users DESC 
-                    LIMIT 10
-                """)
-            rows = cur.fetchall()
-            return {
-                "category_id": category_id,
-                "products": [{"product_id": row[0], "distinct_users": row[1]} for row in rows
-                ],
-            }
+# kullanıcının bir ürünü görüntülediğini kaydeder 
+# view_date verilmezse veritabanı sunucu zamanını kullanır
+@router.post("/history", response_model=ViewRecord, status_code=201)
+async def add_view(
+    event: ViewEvent,
+    db: AsyncSession = Depends(get_async_session),
+):
+    # yeni bir görüntüleme kaydı ekler
+    # veritabanına ekledikten sonra oluşturulan kaydın detaylarını döner
+    new_view = await crud.add_view_event(
+        db,
+        user_id=event.user_id,
+        product_id=event.product_id,
+        view_date=event.view_date,
+    )
+    return ViewRecord(
+        id=new_view.id,
+        user_id=new_view.user_id,
+        product_id=new_view.product_id,
+        view_date=new_view.view_date,
+    )
+
+# kullanıcının tüm görüntüleme geçmişini siler veya belirli bir ürüne ait kayıtları siler
+# silme işlemi başarılıysa kaç kaydın silindiği bilgisini döner, kullanıcı veya kayıt bulunamazsa 404 hatası verir
+@router.delete("/history/{user_id}", response_model=DeleteResponse)
+async def delete_history(
+    user_id: str = Path(..., min_length=1, max_length=100),
+    db: AsyncSession = Depends(get_async_session),
+):
+    # kullanıcının tüm görüntüleme geçmişini siler
+    deleted_count = await crud.delete_user_history(db, user_id)
+    if deleted_count == 0:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Kullanıcı geçmişi bulunamadı: {user_id}",
+        )
+    return DeleteResponse(
+        user_id=user_id,
+        deleted_count=deleted_count,
+        message=f"{user_id} için {deleted_count} kayıt silindi.",
+    )
+
+# kullanıcının belirli bir ürüne ait görüntüleme kayıtlarını siler
+@router.delete("/history/{user_id}/{product_id}", response_model=DeleteResponse)
+async def delete_single_view(
+    user_id: str = Path(..., min_length=1, max_length=100),
+    product_id: str = Path(..., min_length=1, max_length=100),
+    db: AsyncSession = Depends(get_async_session),
+):
+    deleted_count = await crud.delete_single_view(db, user_id, product_id)
+    if deleted_count == 0:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Kayıt bulunamadı — user_id: {user_id}, product_id: {product_id}",
+        )
+    return DeleteResponse(
+        user_id=user_id,
+        deleted_count=deleted_count,
+        message=f"{user_id} için {product_id} ürününe ait {deleted_count} kayıt silindi.",
+    )
+
+
+# EN ÇOK SATANLAR
+# kategoriye özel veya genel en çok satan ürünleri döner.
+@router.get("/bestsellers", response_model=BestSellersResponse)
+async def get_bestsellers(
+    # category_id opsiyonel - query parameter - girilmezse none olur
+    category_id: str = Query(
+        default=None,
+        description="Dolu: o kategorinin en çok satanları. Boş: genel liste.",
+    ),
+    db: AsyncSession = Depends(get_async_session),
+):
+    # category_id verilirse o kategoriye özel en çok satanları, verilmezse genel en çok satanları döner
+    rows = await crud.get_bestsellers(db, category_id=category_id)
+    return BestSellersResponse(
+        category_id=category_id,
+        # veritabanından gelen tuple (ürün_id, kullanıcı_sayısı) verilerini modele mapler.
+        products=[
+            BestSellerItem(product_id=row[0], distinct_users=row[1])
+            for row in rows
+        ],
+    )
