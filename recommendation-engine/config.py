@@ -1,3 +1,4 @@
+# config.py - Veritabanı bağlantısı ve yapılandırması
 import os
 from dotenv import load_dotenv
 import psycopg2
