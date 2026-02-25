@@ -1,120 +1,117 @@
 # database.py
 # Tüm veritabanı bağlantı yönetimi bu dosyada toplanmıştır.
+#
+# İKİ MOTOR BİR ARADA (geçiş dönemi):
+#   1) psycopg2 SimpleConnectionPool  → mevcut senkron endpoint'ler (dokunulmadı)
+#   2) SQLAlchemy async engine        → yeni async endpoint'ler
+#
+# Geçiş tamamlanınca psycopg2 bölümü silinir, sadece SQLAlchemy kalır.
 
 import os
-from dotenv import load_dotenv
+import contextlib
 from pathlib import Path
+from dotenv import load_dotenv
+
 import psycopg2
 from psycopg2 import pool as pg_pool
-import contextlib
 
-# Bağlantı bilgileri .env dosyasında saklanır, güvenlik için kodun içine yazılmaz
+from sqlalchemy.ext.asyncio import (
+    create_async_engine,
+    async_sessionmaker,
+    AsyncSession,
+)
+
+# .env dosyasının yolunu bulup içindeki değişkenleri sisteme yükler
 env_path = Path(__file__).resolve().parent / ".env"
 load_dotenv(dotenv_path=env_path)
 
-DB_CONFIG = {
-    "host": os.getenv("DB_HOST"),
-    "database": os.getenv("DB_NAME"),
-    "user": os.getenv("DB_USER"),
-    "password": os.getenv("DB_PASS"),
-    "port": os.getenv("DB_PORT")
-}
+DB_HOST = os.getenv("DB_HOST", "localhost")
+DB_NAME = os.getenv("DB_NAME", "mydb")
+DB_USER = os.getenv("DB_USER", "postgres")
+DB_PASS = os.getenv("DB_PASS", "")
+DB_PORT = os.getenv("DB_PORT", "5432")
 
-# ── Pool Oluşturma ────────────────────────────────────────────────────────────
-#
-#  SimpleConnectionPool:
-#    minconn=2  → uygulama başlarken 2 bağlantı hemen kurulur (hazırda bekler)
-#    maxconn=10 → aynı anda en fazla 10 bağlantı açık olabilir
-#
-#  10'dan fazla eş zamanlı istek gelirse sırada bekler (kilitlenmez).
-#
-#  NOT: Bu nesne modül yüklendiğinde (import edildiğinde) bir kez oluşturulur.
-#       Tüm uygulama boyunca tek bir pool nesnesi paylaşılır.
+# BÖLÜM 1 — psycopg2 senkron connection pool
+# Mevcut endpoint'ler (recommendations, history, bestsellers) buna bağlı.
+# Yeni endpoint'ler yazıldıkça bu bölüm küçülecek, sonunda silinecek.
 
 _pool: pg_pool.SimpleConnectionPool | None = None
 
-
+# init_pool() ve close_pool() main.py lifespan'ında çağrılır, uygulama boyunca tek bir pool nesnesi kullanılır
 def init_pool() -> None:
-    """
-    Uygulama başlarken (main.py'da lifespan içinde) bir kez çağrılır.
-    Pool'u oluşturur ve global değişkene atar.
-    """
     global _pool
     _pool = pg_pool.SimpleConnectionPool(
         minconn=2,
         maxconn=10,
-        **DB_CONFIG,
+        host=DB_HOST,
+        database=DB_NAME,
+        user=DB_USER,
+        password=DB_PASS,
+        port=DB_PORT,
     )
-    print("[DB] Connection pool oluşturuldu (min=2, max=10)")
+    print("[DB] psycopg2 pool oluşturuldu (min=2, max=10)")
 
-
+# close_pool() main.py lifespan'ında çağrılır, uygulama kapanırken pool'u düzgün şekilde kapatır
 def close_pool() -> None:
-    """
-    Uygulama kapanırken (main.py'da lifespan içinde) çağrılır.
-    Havuzdaki tüm bağlantıları temiz şekilde kapatır.
-    """
     global _pool
     if _pool:
         _pool.closeall()
-        print("[DB] Connection pool kapatıldı")
+        print("[DB] psycopg2 pool kapatıldı")
 
-
-# ── Bağlantı Yönetimi: Context Manager ───────────────────────────────────────
-#
-#  @contextlib.contextmanager → "with" bloğuyla kullanılabilen fonksiyon yazar.
-#
-#  Kullanım (endpoints.py'da):
-#
-#    with get_db_connection() as conn:
-#        cur = conn.cursor()
-#        cur.execute("SELECT ...")
-#        # with bloğu bitince conn otomatik havuza döner
-#        # hata olsa da, olmasa da — finally garantisi
-#
-#  Neden bu pattern?
-#    try/finally yazmayı her endpoint'te tekrarlamaktan kurtarır.
-#    Bağlantıyı unutmak artık mümkün değil.
-
+# Decorator: bu fonksiyonu 'with' bloğu (Context Manager) ile kullanılabilir hale getirir
+# get_db_connection() context manager'ı, psycopg2 pool'dan bir bağlantı alır, işlem bitince geri koyar
+# Kullanım (senkron endpoint'lerde):
+#   with get_db_connection() as conn:
+#       with conn.cursor() as cur:
+#           cur.execute(...)
 @contextlib.contextmanager
 def get_db_connection():
-    """
-    Pool'dan bir bağlantı alır, kullandıktan sonra havuza geri koyar.
-
-    Başarılı senaryo:  sorgu çalışır → conn havuza döner
-    Hatalı senaryo:    exception fırlar → conn yine havuza döner (sızdırmaz)
-    """
     if _pool is None:
-        raise RuntimeError("Pool henüz başlatılmadı. init_pool() çağrıldı mı?")
+        raise RuntimeError("Pool başlatılmadı. init_pool() çağrıldı mı?")
 
-    conn = _pool.getconn()          # havuzdan bir bağlantı al
+    # pool'dan bir bağlantı alır, işlemler yapılır, sonra bağlantıyı geri verir
+    conn = _pool.getconn()
     try:
-        yield conn                  # endpoint koduna bağlantıyı teslim et
+        # işlemler sırasında hata olursa rollback yapar ve hatayı yükseltir, böylece uygulama çökmez ama hatanın farkına varılır
+        yield conn
     except Exception:
-        conn.rollback()             # hata varsa yarım işlemi geri al
-        raise                       # hatayı yukarıya ilet (endpoint yakalar)
+        # hata durumunda yapılan değişiklikleri geri alır, böylece veritabanı tutarlı kalır
+        conn.rollback()
+        raise
     finally:
-        _pool.putconn(conn)         # her durumda bağlantıyı havuza geri koy
+        # işlem başarılı olsa da olmasa da bağlantıyı pool'a geri verir, böylece bağlantı sızıntısı olmaz
+        _pool.putconn(conn)
 
 
-# ─── NEDEN CONNECTION POOL? ───────────────────────────────────────────────────
-#
-#  ESKİ YÖNTEM (her istekte yeni bağlantı):
-#
-#    istek geldi → psycopg2.connect() → sorgu → conn.close()
-#    istek geldi → psycopg2.connect() → sorgu → conn.close()
-#    istek geldi → psycopg2.connect() → sorgu → conn.close()
-#
-#  Sorun: Her connect() çağrısı ~50-150ms sürer.
-#  100 eş zamanlı kullanıcı = 100 ayrı bağlantı açma + kapama
-#  PostgreSQL'in varsayılan limiti ~100 bağlantıdır → sistem kilitlenir.
-#
-#  YENİ YÖNTEM (connection pool):
-#
-#    Uygulama başlarken 5 bağlantı hazırlanır ve havuzda bekler.
-#    istek geldi → havuzdan al  → sorgu → havuza geri koy
-#    istek geldi → havuzdan al  → sorgu → havuza geri koy
-#    (bağlantı hep açık, tekrar tekrar kurulmuyor)
-#
-#  Kazanım: ~50-150ms bağlantı süresi yok olur, sistem ölçeklenir.
-#
-# ─────────────────────────────────────────────────────────────────────────────
+# BÖLÜM 2 — SQLAlchemy async engine
+# Yeni endpoint'ler ve crud.py bu motoru kullanır.
+# asyncpg arka planda sürücü olarak çalışır ama doğrudan import edilmez.
+
+# postgresql+asyncpg:// → SQLAlchemy'ye asyncpg sürücüsünü kullanmasını söyler
+ASYNC_DATABASE_URL = (
+    f"postgresql+asyncpg://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+)
+
+# asenkron bağlantı motoru oluşturulur, havuzlama ve diğer ayarlar burada yapılır
+async_engine = create_async_engine(
+    ASYNC_DATABASE_URL,
+    echo=False,          # True yaparsan SQL sorgularını terminalde görürsün - şuan gözükmüyor
+    pool_size=5,         # havuzda hazırda bekleyen bağlantı sayısı
+    max_overflow=5,      # ani yük artışında açılabilecek ekstra bağlantı
+)
+
+# her istekte yeni bir session oluşturacak olan factory sınıfı ayarlanır
+# expire_on_commit=False → commit sonrası nesnelerin veritabanına tekrar sorgu atmadan kullanılabilmesini sağlar (default True'dur, yani commit sonrası nesneler "expire" olur ve tekrar sorgulanmadan erişilemez hale gelir)
+AsyncSessionLocal = async_sessionmaker(
+    bind=async_engine,
+    expire_on_commit=False,  # commit sonrası nesneye(orm) tekrar sorgu atmadan erişebilirsin
+    class_=AsyncSession,
+)
+
+
+async def get_async_session():
+    # FastAPI'nin 'Depends' (Dependency Injection) yapısı tarafından kullanılır.
+    # 'async with' bir asenkron Context Manager'dır. İstek gelince oturum açılır,
+    # yield ile uç noktaya (endpoint) verilir, iş bitince otomatik kapanır.
+    async with AsyncSessionLocal() as session:
+        yield session
