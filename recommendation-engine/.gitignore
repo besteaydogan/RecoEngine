@@ -16,3 +16,21 @@ __pycache__/
 
 # Test Cache
 .pytest_cache/
+
+# Log Dosyaları
+*.log
+
+# Diğer
+node_modules/
+dist/
+build/
+pnpm-lock.yaml
+yarn.lock
+package-lock.json
+.DS_Store
+*.egg-info/
+*.egg
+.coverage
+.coverage.* 
+
+.pnpm-store/
