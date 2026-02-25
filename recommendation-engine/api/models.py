@@ -1,38 +1,69 @@
 # models.py
-# dış dünyaya hangi formatta cevap vereceğimizi burada belirliyoruz
+# Dış dünyaya hangi formatta cevap vereceğimizi burada belirliyoruz.
+# Bu dosya tamamen HTTP katmanına aittir — veritabanıyla ilgisi yok.
+
 from pydantic import BaseModel, Field
 from typing import List, Optional
 from datetime import datetime
 
-# API'den dönecek olan tavsiye listesinin şablonu
+
+# ── Öneriler ─────────────────────────────────────────────────────────────────
+
 class RecommendationResponse(BaseModel):
-    user_id: str # hangi kullanıcı için olduğu
-    recommendations: List[str] # önerilen ürün id'lerinin listesi ["prod1", "prod2"]
+    user_id: str
+    recommendations: List[str]   # ["prod_1", "prod_2", ...]
 
-# POST/history endpoint'ine gelen verinin şablonu
+
+# ── Görüntüleme geçmişi ───────────────────────────────────────────────────────
+
 class ViewEvent(BaseModel):
-    user_id: str = Field(..., min_length=1, max_length=100, description="Kullanıcı ID") # zorunlu, boş olamaz
-    product_id: str = Field(..., min_length=1, max_length=100, description="Ürün ID") # zorunlu, boş olamaz
-    view_date: Optional[datetime] = Field(default=None, description="Görüntüleme tarihi. Verilmezse sunucu zamanı kullanılır") # opsiyonel, eğer yoksa veritabanında CURRENT_TIMESTAMP atanır
-# Field(...) → bu alan zorunlu
-# min_length=1 → boş string geçemez
-# Optional[datetime] → bu alan olmak zorunda değil
+    """POST /history — gelen istek gövdesi"""
+    user_id: str    = Field(..., min_length=1, max_length=100)
+    product_id: str = Field(..., min_length=1, max_length=100)
+    view_date: Optional[datetime] = Field(
+        default=None,
+        description="Verilmezse sunucu zamanı atanır (DB default)"
+    )
 
-# GET/history/{user_id} endpoint'inden dönecek verinin şablonu
+
 class ViewRecord(BaseModel):
+    """Tek bir görüntüleme kaydı — GET /history ve POST /history cevabı"""
     id: int
     user_id: str
     product_id: str
     view_date: datetime
 
-# GET/history/{user_id} endpoint'inden dönecek verinin şablonu
+
 class HistoryResponse(BaseModel):
+    """GET /history/{user_id} cevabı — sayfalandırma bilgisiyle birlikte"""
     user_id: str
-    total: int  # toplam kayıt sayısı pagination için önemli
+    total: int          # toplam kayıt sayısı (pagination için)
     records: List[ViewRecord]
 
-# DELETE/clear-history endpoint'ine gelecek verinin şablonu
+
+# ── Silme işlemi ──────────────────────────────────────────────────────────────
+
 class DeleteResponse(BaseModel):
     user_id: str
     deleted_count: int
     message: str
+
+
+# ── Ürünler ───────────────────────────────────────────────────────────────────
+
+class ProductResponse(BaseModel):
+    """GET /products ve GET /products/{product_id} cevabı"""
+    product_id: str
+    category_id: Optional[str] = None
+
+
+# ── En çok satanlar ───────────────────────────────────────────────────────────
+
+class BestSellerItem(BaseModel):
+    product_id: str
+    distinct_users: int
+
+
+class BestSellersResponse(BaseModel):
+    category_id: Optional[str] = None
+    products: List[BestSellerItem]
