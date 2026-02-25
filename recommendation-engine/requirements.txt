@@ -8,3 +8,10 @@ apscheduler
 pytest
 pytest-asyncio
 httpx
+
+kafka-python
+
+sqlalchemy[asyncio]
+asyncpg
+
+# pip install -r requirements.txt
