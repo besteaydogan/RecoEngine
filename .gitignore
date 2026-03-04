@@ -1,0 +1,14 @@
+recommendation-engine/kafka_stream/product-views.json
+recommendation-engine/data/product-views.json
+recommendation-engine/__pycache__/config.cpython-312.pyc
+recommendation-engine/__pycache__/main.cpython-312.pyc
+recommendation-engine/__pycache__/database.cpython-312.pyc
+recommendation-engine/__pycache__/config.cpython-312.pyc
+recommendation-engine/tests/__pycache__/test_kafka_integration.cpython-312-pytest-9.0.2.pyc
+recommendation-engine/data/product-views.json
+recommendation-engine/api/__pycache__/models.cpython-312.pyc
+recommendation-engine/api/__pycache__/endpoints.cpython-312.pyc
+recommendation-engine/__pycache__/main.cpython-312.pyc
+recommendation-engine/__pycache__/main.cpython-312.pyc
+recommendation-engine/__pycache__/database.cpython-312.pyc
+recommendation-engine/__pycache__/config.cpython-312.pyc
