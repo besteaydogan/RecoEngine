@@ -1,10 +1,10 @@
-FROM node:20-alpine
+FROM node:20-alpine 
+
+# pnpm'i konteyner içine yükleyen satır:
+RUN npm install -g pnpm
+
 WORKDIR /app
+COPY . .
+RUN pnpm install
 
-# VS Code'un terminali düzgün kullanabilmesi için bash ekliyoruz
-RUN apk update && apk add bash git
-
-EXPOSE 5173
-
-# Konteynerin kapanmasını engeller, sen "Attach" olana kadar bekler
-CMD ["sleep", "infinity"]
+CMD ["pnpm", "run", "dev"]
