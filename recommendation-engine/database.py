@@ -7,10 +7,8 @@
 #
 # Geçiş tamamlanınca psycopg2 bölümü silinir, sadece SQLAlchemy kalır.
 
-import os
 import contextlib
-from pathlib import Path
-from dotenv import load_dotenv
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 import psycopg2
 from psycopg2 import pool as pg_pool
@@ -21,42 +19,33 @@ from sqlalchemy.ext.asyncio import (
     AsyncSession,
 )
 
-# .env dosyasının yolunu bulup içindeki değişkenleri sisteme yükler
-env_path = Path(__file__).resolve().parent / ".env"
-load_dotenv(dotenv_path=env_path)
-
-DB_HOST = os.getenv("DB_HOST", "localhost")
-DB_NAME = os.getenv("DB_NAME", "mydb")
-DB_USER = os.getenv("DB_USER", "postgres")
-DB_PASS = os.getenv("DB_PASS", "")
-DB_PORT = os.getenv("DB_PORT", "5432")
+from config import settings
 
 # BÖLÜM 1 — psycopg2 senkron connection pool
 # Mevcut endpoint'ler (recommendations, history, bestsellers) buna bağlı.
 # Yeni endpoint'ler yazıldıkça bu bölüm küçülecek, sonunda silinecek.
-
-_pool: pg_pool.SimpleConnectionPool | None = None
+_pool: pg_pool.ThreadedConnectionPool | None = None
 
 # init_pool() ve close_pool() main.py lifespan'ında çağrılır, uygulama boyunca tek bir pool nesnesi kullanılır
 def init_pool() -> None:
     global _pool
-    _pool = pg_pool.SimpleConnectionPool(
+    _pool = pg_pool.ThreadedConnectionPool(
         minconn=2,
         maxconn=10,
-        host=DB_HOST,
-        database=DB_NAME,
-        user=DB_USER,
-        password=DB_PASS,
-        port=DB_PORT,
+        host=settings.db_host,
+        database=settings.db_name,
+        user=settings.db_user,
+        password=settings.db_pass,
+        port=settings.db_port,
     )
-    print("[DB] psycopg2 pool oluşturuldu (min=2, max=10)")
+    print("[DB] psycopg2 Threaded pool oluşturuldu")
 
 # close_pool() main.py lifespan'ında çağrılır, uygulama kapanırken pool'u düzgün şekilde kapatır
 def close_pool() -> None:
     global _pool
     if _pool:
         _pool.closeall()
-        print("[DB] psycopg2 pool kapatıldı")
+        print("[DB] psycopg2 Threaded pool kapatıldı")
 
 # Decorator: bu fonksiyonu 'with' bloğu (Context Manager) ile kullanılabilir hale getirir
 # get_db_connection() context manager'ı, psycopg2 pool'dan bir bağlantı alır, işlem bitince geri koyar
@@ -67,7 +56,7 @@ def close_pool() -> None:
 @contextlib.contextmanager
 def get_db_connection():
     if _pool is None:
-        raise RuntimeError("Pool başlatılmadı. init_pool() çağrıldı mı?")
+        raise RuntimeError("Pool başlatılmadı.")
 
     # pool'dan bir bağlantı alır, işlemler yapılır, sonra bağlantıyı geri verir
     conn = _pool.getconn()
@@ -79,7 +68,7 @@ def get_db_connection():
         conn.rollback()
         raise
     finally:
-        # işlem başarılı olsa da olmasa da bağlantıyı pool'a geri verir, böylece bağlantı sızıntısı olmaz
+        # işlem başarılı olsa da olmasa da bağlantıyı pool'a geri verir, böylece bağlantı sızıntısı olmaz - resource leak
         _pool.putconn(conn)
 
 
@@ -87,16 +76,22 @@ def get_db_connection():
 # Yeni endpoint'ler ve crud.py bu motoru kullanır.
 # asyncpg arka planda sürücü olarak çalışır ama doğrudan import edilmez.
 
+# İYİLEŞTİRME 3: Kapasite Uyumsuzluğu Notu
+# Toplam PostgreSQL bağlantımız şu an:
+# Senkron (maxconn=10) + Asenkron (pool_size=10 + max_overflow=5) = Toplam 25 bağlantı.
+# Eğer veritabanı max_connections ayarı 100 ise güvendeyiz. Ancak yatayda (horizontal) 
+# 4 tane API sunucusu çalıştırırsak 25x4 = 100 limitini doldururuz. Buna dikkat edilmeli!
+
 # postgresql+asyncpg:// → SQLAlchemy'ye asyncpg sürücüsünü kullanmasını söyler
 ASYNC_DATABASE_URL = (
-    f"postgresql+asyncpg://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+    f"postgresql+asyncpg://{settings.db_user}:{settings.db_pass}@{settings.db_host}:{settings.db_port}/{settings.db_name}"
 )
 
 # asenkron bağlantı motoru oluşturulur, havuzlama ve diğer ayarlar burada yapılır
 async_engine = create_async_engine(
     ASYNC_DATABASE_URL,
     echo=False,          # True yaparsan SQL sorgularını terminalde görürsün - şuan gözükmüyor
-    pool_size=5,         # havuzda hazırda bekleyen bağlantı sayısı
+    pool_size=10,         # havuzda hazırda bekleyen bağlantı sayısı
     max_overflow=5,      # ani yük artışında açılabilecek ekstra bağlantı
 )
 
@@ -108,10 +103,18 @@ AsyncSessionLocal = async_sessionmaker(
     class_=AsyncSession,
 )
 
-
+# FastAPI'nin 'Depends' (Dependency Injection) yapısı tarafından kullanılır.
+# 'async with' bir asenkron Context Manager'dır. İstek gelince oturum açılır,
+# yield ile uç noktaya (endpoint) verilir, iş bitince otomatik kapanır.
 async def get_async_session():
-    # FastAPI'nin 'Depends' (Dependency Injection) yapısı tarafından kullanılır.
-    # 'async with' bir asenkron Context Manager'dır. İstek gelince oturum açılır,
-    # yield ile uç noktaya (endpoint) verilir, iş bitince otomatik kapanır.
     async with AsyncSessionLocal() as session:
         yield session
+
+async def init_async_engine():
+    """Asenkron motor başlangıç işlemleri (gerekirse buraya eklenebilir)"""
+    print("[DB] SQLAlchemy Asenkron motor hazırlandı.")
+
+async def close_async_engine():
+    """Asenkron motorun bağlantılarını güvenlice kapatır."""
+    await async_engine.dispose()
+    print("[DB] SQLAlchemy Asenkron motor kapatıldı.")
