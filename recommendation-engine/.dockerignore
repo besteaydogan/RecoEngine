@@ -1,0 +1,18 @@
+# Tüm dizinlerdeki node_modules ve venv'leri engelle
+**/node_modules
+**/venv
+**/.venv
+**/__pycache__
+**/.pnpm-store
+
+# Gereksiz tüm frontend araçlarını engelle
+frontend/node_modules
+frontend2/node_modules
+frontend2/.pnpm-store
+
+# Log ve geçici dosyalar
+*.log
+.DS_Store
+.git
+.vscode
+.idea
