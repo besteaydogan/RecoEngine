@@ -21,21 +21,23 @@ from api.models import (
     BestSellerItem,
     BestSellersResponse,
 )
+from cache import get_cache, set_cache
 # tüm endpoint'ler bu router'a eklenir, sonra main.py'de FastAPI'ye tanıtılır
 router = APIRouter()
 
 
 # ÜRÜNLER
 @router.get("/products", response_model=list[ProductResponse])
-async def list_products(db: AsyncSession = Depends(get_async_session)):
-    # crud.py'deki ürün sorgularını kullanarak ürün listesini ve tekil ürün detaylarını dönen endpoint'ler - tüm ürünleri asenkron olarak çekiyor
-    products = await crud.get_all_products(db)
-    # crud.get_all_products() bize ham SQLAlchemy modelleri döndürüyor, biz onları API cevabına uygun ProductResponse'lara çeviriyoruz
+async def list_products(
+    # OOM (Out of Memory) riskini önlemek için sayfalandırma (pagination) eklendi.
+    limit: int = Query(default=20, ge=1, le=100, description="Dönecek maksimum ürün sayısı"),
+    offset: int = Query(default=0, ge=0, description="Atlanacak ürün sayısı"),
+    db: AsyncSession = Depends(get_async_session)
+):
+    # crud.py artık limit ve offset parametrelerini alıyor
+    products = await crud.get_all_products(db, limit=limit, offset=offset)
     return [
-        ProductResponse(
-            product_id=p.product_id,
-            category_id=p.category_id,
-        )
+        ProductResponse(product_id=p.product_id, category_id=p.category_id)
         for p in products
     ]
 
@@ -56,8 +58,7 @@ async def get_product(
         category_id=product.category_id,
     )
 
-
-# ÖNERİ SİSTEMİ
+# ÖNERİ SİSTEMİ - service layer mantığı
 # kullanıcıya özel öneriler döner. Mantık:
 #   1. Kullanıcının en çok baktığı 3 kategoriyi bul (user_views + products JOIN)
 #   2. Bu kategorilerdeki en çok satılan ürünleri al (best_sellers_by_category)
@@ -190,13 +191,23 @@ async def get_bestsellers(
     ),
     db: AsyncSession = Depends(get_async_session),
 ):
+    # cahce anahtarı belirleme
+    cache_key = f"bestsellers:{category_id}" if category_id else "bestsellers:all"
+
+    # cache'den veri al
+    cached_data = await get_cache(cache_key)
+    if cached_data:
+        # veri cache'te varsa anında dön
+        return BestSellersResponse(**cached_data)
+
     # category_id verilirse o kategoriye özel en çok satanları, verilmezse genel en çok satanları döner
     rows = await crud.get_bestsellers(db, category_id=category_id)
-    return BestSellersResponse(
-        category_id=category_id,
-        # veritabanından gelen tuple (ürün_id, kullanıcı_sayısı) verilerini modele mapler.
-        products=[
-            BestSellerItem(product_id=row[0], distinct_users=row[1])
-            for row in rows
-        ],
-    )
+    response_data = {
+        "category_id": category_id,
+        "products": [{"product_id": row[0], "distinct_users": row[1]} for row in rows]
+    }
+
+    # sonucu redise yaz
+    await set_cache(cache_key, response_data, expire=3600)  # 1 saat geçerlilik
+
+    return BestSellersResponse(**response_data)
