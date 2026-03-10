@@ -100,7 +100,7 @@ async def add_view_event(
     db.add(new_view) # nesne session'a eklenir
     
     try:
-        await db.flush() # veritabanına yazmadan önce yeni kaydı işler - ID ve timestamp gibi otomatik alanlar doldurulur
+        await db.commit() # veritabanına yazmadan önce yeni kaydı işler - ID ve timestamp gibi otomatik alanlar doldurulur
         await db.refresh(new_view) # yeni kaydın ID'si ve timestamp gibi otomatik alanları doldurulur
     except IntegrityError:
         await db.rollback() # hata durumunda işlemi geri alır
@@ -113,7 +113,7 @@ async def delete_user_history(db: AsyncSession, user_id: str) -> int:
     result = await db.execute(
         delete(UserView).where(UserView.user_id == user_id)
     )
-    await db.flush()
+    await db.commit()
     return result.rowcount
 
 # Kullanıcının belirli bir ürüne ait görüntüleme kayıtlarını siler — DELETE FROM user_views WHERE user_id = :user_id AND product_id = :product_id
@@ -126,7 +126,7 @@ async def delete_single_view(
             UserView.product_id == product_id,
         )
     )
-    await db.flush()
+    await db.commit()
     return result.rowcount # etkilenen satır sayısı (silinen kayıt sayısı) döner
 
 

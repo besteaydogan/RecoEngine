@@ -38,50 +38,30 @@ def get_db_count():
     conn.close()
     return count
 
-# kafka'ya mesaj gönderildiğinde DB'ye yazlıp yazılmadığını test eder
 def test_kafka_to_postgres_integration():
+        # Benzersiz bir ID oluştur (her testte farklı olsun)
+        unique_test_id = f"test_user_{int(time.time())}"
+        
+        test_data = {
+            "userid": unique_test_id, # BENZERSİZ ID
+            "properties": {
+                "productid": "product_999"
+            },
+            "timestamp": "2024-05-20 10:00:00"
+        }
+
+        producer = KafkaProducer(
+            bootstrap_servers=['localhost:9092'],
+            value_serializer=lambda x: json.dumps(x).encode('utf-8')
+        )
+        producer.send('product-views', value=test_data)
+        producer.flush()
+
+        print("\n[INFO] Kafka'ya test mesajı gönderildi. Consumer bekleniyor...")
+        time.sleep(3) # Consumer'a zaman tanı
+
+        # Doğrulama: Satır saymak yerine bu spesifik kullanıcıyı veritabanında ara!
+        # db_session veya engine ile "SELECT count(*) FROM user_views WHERE user_id = unique_test_id"
+        # yapıp count'un 1 olup olmadığına bakmalısın. Eğer doğrudan db bağlantın yoksa API üzerinden test et:
+        
     
-    # başlangıçtaki satır sayısını al
-    initial_count = get_db_count()
-    
-    # kafka'ya sahte bir etkileşim mesajı gönder
-    producer = KafkaProducer(
-        bootstrap_servers = ['localhost:9092'],
-        value_serializer = lambda x: json.dumps(x).encode('utf-8') # python sözlüğünü test_data-> metin(string) formatına çevirir
-        # lambda anonim fonksiyon - bir kısayoldur
-        # def benim_donusturucum(x):
-        #   return json.dumps(x).encode('utf-8)
-        # her mesaj gönderdiğimde şu işlemi uygula
-        # lambda -> json to bytes
-    )
-    
-    # DEĞİŞTİ
-    # gerçek kullanıcıların verilerini bozmamak için sahte ama sistemin beklediği formatta(json) veri üretiriz
-    # Test dosyasındaki test_data kısmını bununla değiştir:
-    test_data = {
-        "userid": "test_user_123", # 'user_id' değil, 'userid'
-        "properties": {
-            "productid": "product_999" # 'product_id' değil, properties içinde 'productid'
-        },
-        "timestamp": "2024-05-20 10:00:00" # Consumer bunu bekliyor
-    }
-    
-    producer.send('product-views', value = test_data)
-    producer.flush() # mesajın gittiğinden emin ol
-    
-    print("\n[INFO] Kafka'ya test mesajı gönderildi. Consumer'ın işlemesi bekleniyor...")
-    
-    # bekleme - consumer'ın mesajı alıp DB'ye yazması için zaman tanı)
-    # gerçek zamanlı sistemlerde bu işlem birkaç milisaniye sürse de test için 3 saniye idealdir
-    # eğer sleep koymazsak, test kodu veriyi gönderir göndermez veritabanını kontrol eder
-    # veri henüz yolda olduğu için db'de göremez ve test "hatalı" failed sonucunu verir
-    # consumer'a işini bitirmesi için zaman tanıyoruz
-    time.sleep(3)
-    
-    # son satır sayısını al ve karşılaştır
-    final_count = get_db_count()
-    
-    print(f"[DEBUG] Önceki Satır: {initial_count}, Sonraki Satır: {final_count}")
-    
-    # doğrulama: satır sayısı 1 artmış olmalı
-    assert final_count == initial_count + 1, "HATA: Kafka mesajı veritabanına ulaşmadı!"

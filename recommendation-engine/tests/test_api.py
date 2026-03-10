@@ -30,6 +30,8 @@ def seed_data(client):
     r1 = client.post("/api/history", json={"user_id": "test-user-fixture", "product_id": "product-001"})
     r2 = client.post("/api/history", json={"user_id": "test-user-fixture", "product_id": "product-002"})
     
+    time.sleep(0.1) # veritabanına yazılması için kısa bir süre bekleyelim
+
     # eğer seed data eklerken hata alıyorsak testleri durdurup hatayı görelim
     assert r1.status_code == 201, f"Seed data hatası: {r1.text}"
     assert r2.status_code == 201, f"Seed data hatası: {r2.text}"
@@ -46,7 +48,14 @@ def seed_data(client):
 @pytest.fixture
 def temp_user(client):
     user_id = "temp-user-for-test"
-    client.post("/api/history", json={"user_id": user_id, "product_id": "product-temp"})
+    # SİLME İŞLEMİ (Eğer önceki testten kaldıysa temizle)
+    client.delete(f"/api/history/{user_id}")
+    
+    # ekle
+    res = client.post("/api/history", json={"user_id": user_id, "product_id": "product-temp"})
+    assert res.status_code == 201, "Fixture: Veri eklenemedi!"
+    
+    time.sleep(1.5) # veritabanına yazılması için kısa bir süre bekleyelim
     yield user_id
     client.delete(f"/api/history/{user_id}")
 
@@ -60,7 +69,7 @@ def test_read_root(client):
     assert response.status_code == 200
     assert response.json() == {
         "status": "API is online",
-        "message": "Recommendation Engine is working."
+        "message": "Recommendation Engine API is working."
     }
 
 # --- Recommendations ---
@@ -124,10 +133,15 @@ def test_history_get_latency(client):
 
 # verisi olan kullanıcının geçmişini kontrol et
 def test_get_history_success(client, seed_data):
-    response = client.get("/api/history/test-user-fixture")
+    user_id = "test-historu-user"
+    client.delete(f"/api/history/{user_id}")
+
+    client.post("/api/history", json={"user_id": user_id, "product_id": "product-1"})
+    time.sleep(1)
+
+    response = client.get(f"/api/history/{user_id}")
     assert response.status_code == 200
-    data = response.json()
-    assert data["total"] >= 1 # seed_data ile eklediğimiz en az 1 kayıt var?????
+    assert response.json()["total"] >= 1 # seed_data ile eklediğimiz en az 1 kayıt var?????
 
 # pagination testi - limit=1 dediğimizde sadece 1 kayıt gelmeli.
 def test_get_history_pagination(client, seed_data):
@@ -189,8 +203,18 @@ def test_delete_history_not_found(client):
 
 # tek bir ürünü silme testi
 def test_delete_single_view_success(client):
-    client.post("/api/history", json={"user_id": "del-u", "product_id": "del-p"})
-    response = client.delete("/api/history/del-u/del-p")
+    user_id = "del-u"
+    # önce doğrudan adresten temizle
+    client.delete(f"/api/history/{user_id}") # önceki testten kalmış olabilir, temizleyelim
+
+    # kaydet
+    res = client.post(f"/api/history", json={"user_id": "del-u", "product_id": "del-p"})
+    assert res.status_code == 201, "Veri eklenmedi!"
+
+    time.sleep(1.2)
+
+    # sil
+    response = client.delete(f"/api/history/{user_id}/del-p")
     assert response.status_code == 200
 
 # --- Bestsellers ---
@@ -219,7 +243,10 @@ def test_recommendations_integrity(client, seed_data):
     data = client.get("/api/recommendations/test-user-fixture").json()
     recs = data["recommendations"]
     assert len(recs) <= 10
-    assert len(recs) == len(set(recs))
+
+    # objelerin içinde sadece product_id'lerin benzersiz olduğunu kontrol edelim
+    product_ids = [rec["product_id"] for rec in recs]
+    assert len(product_ids) == len(set(product_ids))
 
 # --- Security ---
 
