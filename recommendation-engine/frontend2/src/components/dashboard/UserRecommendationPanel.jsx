@@ -1,29 +1,60 @@
 import React, { useState } from 'react';
 import ProductCard from '../shared/ProductCard';
-import { mockHistory, mockRecommendations } from '../../data/mockData';
+// Mock dataları tamamen sildik!
 
 const UserRecommendationPanel = () => {
   const [isLoading, setIsLoading] = useState(false);
-  const [userId, setUserId] = useState('user-123'); // Inputtaki metin
-  const [history, setHistory] = useState(mockHistory); // Ekranda görünen liste
+  const [userId, setUserId] = useState('user-123');
+  
+  // İki ayrı state tutuyoruz: Biri geçmiş, biri tavsiyeler için (Başlangıçta boşlar)
+  const [history, setHistory] = useState([]); 
+  const [recommendations, setRecommendations] = useState([]);
 
-  const handleShow = () => {
+  const handleShow = async () => {
+    if (!userId.trim()) return; // ID boşsa istek atma
+    
     setIsLoading(true);
-    // Gerçekçi bir gecikme ekleyelim
-    setTimeout(() => {
-      // Eğer user-123 yazılıysa listeyi göster, değilse boş göster (Simülasyon)
-      if (userId === 'user-123') {
-        setHistory(mockHistory);
+    const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+
+    try {
+      // PROMISE.ALL: İki isteği aynı anda atıp bekliyoruz
+      const [historyRes, recoRes] = await Promise.all([
+        fetch(`${baseUrl}/api/history/${userId}`),
+        fetch(`${baseUrl}/api/recommendations/${userId}`)
+      ]);
+
+      // GEÇMİŞ VERİSİ
+      if (historyRes.ok) {
+        const historyData = await historyRes.json();
+        console.log("Geçmiş:", historyData); // F12'den yapıyı inceleyebilirsin
+        
+        setHistory(historyData.records || []); 
       } else {
         setHistory([]);
       }
+
+      // TAVSİYE VERİSİ
+      if (recoRes.ok) {
+        const recoData = await recoRes.json();
+        console.log("Tavsiyeler:", recoData);
+        // Backend'in dönüş yapısına göre .recommendations veya direkt kendisini al
+        setRecommendations(recoData.recommendations || recoData || []);
+      } else {
+        setRecommendations([]);
+      }
+
+    } catch (error) {
+      console.error("Kullanıcı verileri çekilirken hata:", error);
+      setHistory([]);
+      setRecommendations([]);
+    } finally {
       setIsLoading(false);
-    }, 600);
+    }
   };
 
   const handleDelete = (id) => {
-    // Ekranda görünen listeden siler
-    setHistory(prev => prev.filter(item => item.id !== id));
+    // product_id veya id'ye göre silme işlemi
+    setHistory(prev => prev.filter(item => (item.product_id || item.id) !== id));
   };
 
   return (
@@ -42,17 +73,19 @@ const UserRecommendationPanel = () => {
         <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-xl border border-slate-200 min-w-[320px]">
           <input 
             type="text" 
-            placeholder="User ID (Örn: user-123)" 
+            placeholder="User ID (Örn: user-1)" 
             value={userId}
             onChange={(e) => setUserId(e.target.value)}
+            // Enter tuşuyla da aramayı tetikleyelim
+            onKeyDown={(e) => e.key === 'Enter' && handleShow()}
             className="flex-1 bg-transparent border-none focus:ring-0 text-slate-900 font-bold px-3 outline-none"
           />
           <button 
             onClick={handleShow}
             disabled={isLoading}
-            className="bg-[#7bb89f] px-6 py-2 rounded-lg font-bold text-white hover:bg-[#68a089] transition-all active:scale-95"
+            className="bg-[#7bb89f] px-6 py-2 rounded-lg font-bold text-white hover:bg-[#68a089] transition-all active:scale-95 disabled:opacity-50"
           >
-            {isLoading ? '...' : 'Göster'}
+            {isLoading ? 'Yükleniyor...' : 'Göster'}
           </button>
         </div>
       </div>
@@ -67,18 +100,18 @@ const UserRecommendationPanel = () => {
           
           {history.length > 0 ? (
             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
-              {history.map((item) => (
+              {history.map((item, index) => (
                 <ProductCard 
-                  key={item.id} 
+                  key={`history-${item.product_id}-${index}`}
                   product={item} 
                   isHistory={true} 
-                  onDelete={() => handleDelete(item.id)} 
+                  onDelete={() => handleDelete(item.product_id || item.id)} 
                 />
               ))}
             </div>
           ) : (
             <div className="text-center py-12 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-slate-400 text-sm">
-              Bu kullanıcıya ait veri bulunamadı. (İpucu: user-123 yazın)
+              Bu kullanıcıya ait geçmiş verisi bulunamadı.
             </div>
           )}
         </section>
@@ -86,15 +119,21 @@ const UserRecommendationPanel = () => {
         {/* Tavsiyeler */}
         <section>
           <h4 className="font-bold text-slate-800 uppercase tracking-widest text-[10px] mb-6 border-b pb-2">Size Özel Tavsiyeler</h4>
-          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
-            {mockRecommendations.map((item) => (
-              <ProductCard 
-                key={item.id} 
-                product={item} 
-                isHistory={false} 
-              />
-            ))}
-          </div>
+          {recommendations.length > 0 ? (
+            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
+              {recommendations.map((item, index) => (
+                <ProductCard 
+                  key={`reco-${item.product_id}-${index}`}
+                  product={item} 
+                  isHistory={false} 
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="text-center py-12 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-slate-400 text-sm">
+              Tavsiye edilecek ürün bulunamadı.
+            </div>
+          )}
         </section>
       </div>
     </div>

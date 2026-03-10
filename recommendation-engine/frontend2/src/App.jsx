@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react'; // useState ve useRef buraya eklendi
+import React, { useState, useRef, useEffect } from 'react'; // useState ve useRef buraya eklendi
 import HeroComponent from './components/layout/HeroComponent';
 import UserRecommendationPanel from './components/dashboard/UserRecommendationPanel';
 import BestSellerTable from './components/dashboard/BestSellerTable';
@@ -8,6 +8,8 @@ import AboutPage from './pages/AboutPage'; // Bu dosyayı oluşturduğundan emin
 function App() {
   const [currentPage, setCurrentPage] = useState('home'); // 'home' veya 'about'
   const [status, setStatus] = useState('idle');
+  const [bestSellers, setBestSellers] = useState([]);
+  const [bestSellersLoading, setBestSellersLoading] = useState(false);
 
   // Kaydırma (Scroll) için Referanslar
   const analysisRef = useRef(null);
@@ -48,6 +50,33 @@ function App() {
     }, 800);
   };
 
+// Best Sellers verisini çek
+  useEffect(() => {
+    const fetchBestSellers = async () => {
+      setBestSellersLoading(true);
+      try {
+        // 1. DÜZELTME: Vite ortam değişkeni kullanımı ve fallback URL eklendi
+        const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+        
+        // 2. DÜZELTME: Endpoint adındaki tire işareti kaldırıldı
+        const response = await fetch(`${baseUrl}/api/bestsellers`);
+        
+        if (!response.ok) {
+          throw new Error('Failed to fetch best sellers');
+        }
+        const data = await response.json();
+        console.log('Fetched best sellers:', data); // F12 Console'da bu veriyi göreceğiz
+        setBestSellers(data.products || []); // API'den gelen yapıya göre ayarlayın
+      } catch (error) {
+        console.error('Error fetching best sellers:', error);
+      } finally {
+        setBestSellersLoading(false);
+      }
+    };
+
+    fetchBestSellers();
+  }, []);
+
   // Sayfa içeriğini seçen ana yapı
   if (currentPage === 'about') {
     return <AboutPage onBack={() => setCurrentPage('home')} />;
@@ -69,7 +98,7 @@ function App() {
         </div>
         
         <div ref={bestSellerRef}>
-          <BestSellerTable />
+          <BestSellerTable isLoading={bestSellersLoading} bestSellers={bestSellers} />
         </div>
         
         <div ref={apiTesterRef}>
