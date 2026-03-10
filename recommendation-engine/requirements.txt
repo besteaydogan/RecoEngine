@@ -9,6 +9,7 @@ apscheduler
 pytest
 pytest-asyncio
 httpx
+pytest-cov
 
 kafka-python
 aiokafka
