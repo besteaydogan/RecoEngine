@@ -2,16 +2,46 @@
 # Dış dünyaya hangi formatta cevap vereceğimizi burada belirliyoruz.
 # Bu dosya tamamen HTTP katmanına aittir — veritabanıyla ilgisi yok.
 
+from unittest.mock import Base
+
 from pydantic import BaseModel, Field
 from typing import List, Optional
 from datetime import datetime
 
+from sqlalchemy import Column, String, Integer, DateTime, PrimaryKeyConstraint
+from sqlalchemy.sql import func
+from database import Base
+
+class BestSellersGeneral(Base):
+    __tablename__ = "best_sellers_general"
+    
+    product_id = Column(String(50), primary_key=True)
+    distinct_users = Column(Integer)
+    calculated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+class BestSellersByCategory(Base):
+    __tablename__ = "best_sellers_by_category"
+    
+    category_id = Column(String(50))
+    product_id = Column(String(50))
+    distinct_users = Column(Integer)
+    calculated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+    
+    # Bileşik (Composite) Primary Key tanımı
+    __table_args__ = (
+        PrimaryKeyConstraint('category_id', 'product_id'),
+    )
 
 # ── Öneriler ─────────────────────────────────────────────────────────────────
 
+class RecommendationItem(BaseModel):
+    product_id: str
+    category_id: Optional[str] = None
+    personalized: bool = False  # Bu ürün kullanıcının geçmişine göre mi önerildi?
+
 class RecommendationResponse(BaseModel):
     user_id: str
-    recommendations: List[str]   # ["prod_1", "prod_2", ...]
+    recommendations: List[RecommendationItem]   # ["prod_1", "prod_2", ...]
 
 
 # ── Görüntüleme geçmişi ───────────────────────────────────────────────────────
@@ -31,6 +61,7 @@ class ViewRecord(BaseModel):
     id: int
     user_id: str
     product_id: str
+    category_id: Optional[str] = None
     view_date: datetime
 
 

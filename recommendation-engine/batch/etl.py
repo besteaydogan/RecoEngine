@@ -1,11 +1,28 @@
 # batch/etl.py
 from datetime import datetime
-from sqlalchemy import text
-from database import async_engine
+from sqlalchemy import text, Column, String, Integer, DateTime
+from sqlalchemy.sql import func
+from database import async_engine, Base
 from logger_config import setup_logger
 
 # Loglama ayarları
 log = setup_logger(__name__)
+
+# --- ORM MODELLERİ (Tablo Şemaları) ---
+class BestSellersGeneral(Base):
+    __tablename__ = 'best_sellers_general'
+    
+    product_id = Column(String(50), primary_key=True)
+    distinct_users = Column(Integer)
+    calculated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+class BestSellersByCategory(Base):
+    __tablename__ = 'best_sellers_by_category'
+    
+    category_id = Column(String(50), primary_key=True)
+    product_id = Column(String(50), primary_key=True)
+    distinct_users = Column(Integer)
+    calculated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
 # --- SQL SORGULARI ---
 
@@ -17,7 +34,6 @@ sales_per_product AS (
         COUNT(DISTINCT o.user_id)          AS distinct_buyers
     FROM order_items oi
     JOIN orders o ON oi.order_id = o.order_id
-    WHERE o.created_at >= CURRENT_DATE - INTERVAL '30 days' 
     GROUP BY oi.product_id
 ),
 top_products AS (
@@ -46,7 +62,6 @@ sales_per_category AS (
     FROM order_items oi
     JOIN orders      o  ON oi.order_id  = o.order_id
     JOIN products    p  ON oi.product_id = p.product_id
-    WHERE o.created_at >= CURRENT_DATE - INTERVAL '30 days'
     GROUP BY p.category_id, p.product_id
 ),
 ranked_in_category AS (
@@ -84,6 +99,11 @@ async def run_etl() -> None:
 
     try:
         async with async_engine.begin() as conn:
+            # önce tabloları orm ile oluştur
+            log.info("Tablo şemaları kontrol ediliyor...")
+            # Asenkron engine içinde senkron metadata işlemi yapmak için run_sync kullanılır
+            await conn.run_sync(Base.metadata.create_all)
+
             log.info("[1/2] Genel en çok satanlar hesaplanıyor...")
             await conn.execute(text(GENERAL_BESTSELLERS_QUERY))
             log.info("      best_sellers_general güncellendi ✓")

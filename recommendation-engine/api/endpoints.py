@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_async_session
 from api import crud
 from api.models import (
+    RecommendationItem,
     RecommendationResponse,
     ViewEvent,
     ViewRecord,
@@ -70,25 +71,30 @@ async def get_recommendations(
 ):
     # Adım 1 — kişiselleştirilmiş kategoriler
     user_categories = await crud.get_user_top_categories(db, user_id, limit=3)
-    recommendations: list[str] = []
+    recommendations_list = []
+    existing_ids = set()  # tekrar eden ürün eklememek için kontrol seti
 
-    # Adım 2 — kategoriye özel öneriler
     if user_categories:
-        recommendations = await crud.get_recommendations_by_categories(
-            db, user_categories, limit=10
-        )
+        # Adım 2 — kategoriye özel öneriler
+        category_recs = await crud.get_recommendations_by_categories(db, user_categories, limit=10)
+        for product_id, category_id in category_recs:
+            if product_id not in existing_ids:
+                recommendations_list.append({"product_id": product_id, "category_id": category_id, "personalized": True})
+                existing_ids.add(product_id)
 
-    # Adım 3 — fallback: genel en çok satanlar
-    if len(recommendations) < 5:
-        general = await crud.get_general_bestsellers(db, limit=10)
-        existing = set(recommendations) # tekrar eden ürün eklememek için kontrol 
-        for product_id in general:
-            if product_id not in existing:
-                recommendations.append(product_id)
+    if len(recommendations_list) < 5:
+        # Adım 3 — fallback: genel en çok satanlar
+        general_recs = await crud.get_general_bestsellers(db, limit=10)
+        for product_id, category_id in general_recs:
+            if product_id not in existing_ids:
+                recommendations_list.append({"product_id": product_id, "category_id": category_id, "personalized": False})
+                existing_ids.add(product_id)
+            if len(recommendations_list) >= 10:
+                break
 
     return RecommendationResponse(
         user_id=user_id,
-        recommendations=recommendations[:10],
+        recommendations=recommendations_list[:10],
     )
 
 
@@ -109,10 +115,11 @@ async def get_history(
         total=total,
         records=[
             ViewRecord(
-                id=r.id,
-                user_id=r.user_id,
-                product_id=r.product_id,
-                view_date=r.view_date,
+                id=r["id"],
+                user_id=r["user_id"],
+                product_id=r["product_id"],
+                category_id=r["category_id"],
+                view_date=r["view_date"],
             )
             for r in records
         ],
