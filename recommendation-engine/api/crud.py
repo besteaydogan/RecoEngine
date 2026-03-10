@@ -9,6 +9,7 @@
 
 from datetime import datetime
 from typing import Optional
+from unittest import result
 
 from sqlalchemy import select, delete, func
 from sqlalchemy.exc import IntegrityError
@@ -52,22 +53,33 @@ async def get_user_history(
     user_id: str,
     limit: int = 20,
     offset: int = 0,
-) -> tuple[int, list[UserView]]:
-    # toplam kayıt sayısı
+) -> tuple[int, list[dict]]: # Dönüş tipini dict yaptık (kolay kullanım için)
+    # Toplam sayı aynı kalır
     count_result = await db.execute(
         select(func.count()).where(UserView.user_id == user_id)
     )
     total = count_result.scalar_one()
 
-    # Sayfalandırılmış kayıtlar - en yeniden en eskiye
+    # JOIN işlemi: UserView ve Product birleştiriliyor
     records_result = await db.execute(
-        select(UserView)
+        select(UserView, Product.category_id)
+        .outerjoin(Product, UserView.product_id == Product.product_id)
         .where(UserView.user_id == user_id)
         .order_by(UserView.view_date.desc())
         .limit(limit)
         .offset(offset)
     )
-    records = records_result.scalars().all()
+    
+    # Gelen veriyi dict listesine çeviriyoruz
+    records = []
+    for uv, cat_id in records_result:
+        records.append({
+            "id": uv.id,
+            "user_id": uv.user_id,
+            "product_id": uv.product_id,
+            "view_date": uv.view_date,
+            "category_id": cat_id
+        })
 
     return total, records
 
@@ -150,28 +162,28 @@ async def get_user_top_categories(
 # LIMIT :limit
 async def get_recommendations_by_categories(
     db: AsyncSession, category_ids: list[str], limit: int = 10
-) -> list[str]:
+) -> list[tuple[str, str]]:
     result = await db.execute(
-        select(BestSellerByCategory.product_id)
+        select(BestSellerByCategory.product_id, BestSellerByCategory.category_id)
         .where(BestSellerByCategory.category_id.in_(category_ids))
         .order_by(BestSellerByCategory.distinct_users.desc())
         .limit(limit)
     )
-    return [row[0] for row in result.fetchall()]
-
+    return result.fetchall()
 # kategori bağımsız genel en çok satılan ürünleri döner (fallback) —
 # SELECT product_id FROM best_sellers_general
 # ORDER BY distinct_users DESC
 # LIMIT :limit
 async def get_general_bestsellers(
     db: AsyncSession, limit: int = 10
-) -> list[str]:
+) -> list[tuple[str, str]]:
     result = await db.execute(
-        select(BestSellerGeneral.product_id)
+        select(BestSellerGeneral.product_id, Product.category_id)
+        .outerjoin(Product, BestSellerGeneral.product_id == Product.product_id)
         .order_by(BestSellerGeneral.distinct_users.desc())
         .limit(limit)
     )
-    return [row[0] for row in result.fetchall()]
+    return result.fetchall()
 
 
 # EN ÇOK SATANLAR
