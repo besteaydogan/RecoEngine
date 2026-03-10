@@ -12,7 +12,7 @@ class Settings(BaseSettings):
 
     redis_url: str = "redis://redis:6379/0"        # 'redis' servisine gider
     kafka_bootstrap_servers: str = "kafka:9092"    # 'kafka' servisine gider
-    db_host: str = "postgres"                      # 'postgres' servisine gider
+    db_host: str = "localhost"                      
 
     # --- Veritabanı Ayarları ---
     # Bu değerleri otomatik olarak .env dosyasından okuyacaktır
