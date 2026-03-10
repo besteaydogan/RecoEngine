@@ -18,7 +18,7 @@ def create_scheduler(mode="cron", **kwargs) -> AsyncIOScheduler:
             trigger = CronTrigger(hour=2, minute=0),  # Her gün saat 02:00'de çalışacak şekilde ayarlanır
             log.info("Scheduler cron modunda başlatıldı (her gün saat 02:00'de çalışacak)")
     else:
-        minutes = kwargs.get("minutes", 30)
+        minutes = kwargs.get("minutes", 1)
         seconds = kwargs.get("seconds", 0)
         trigger = IntervalTrigger(minutes=minutes, seconds=seconds)
         log.info(f"Scheduler test modunda başlatıldı (her {minutes} dakika {seconds} saniyede bir çalışacak)")
