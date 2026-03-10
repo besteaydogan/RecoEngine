@@ -20,6 +20,11 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from config import settings
+import os
+from sqlalchemy.orm import declarative_base
+
+# Modellerin türeyeceği ana sınıfı tanımlıyoruz
+Base = declarative_base()
 
 # BÖLÜM 1 — psycopg2 senkron connection pool
 # Mevcut endpoint'ler (recommendations, history, bestsellers) buna bağlı.
@@ -82,16 +87,23 @@ def get_db_connection():
 # Eğer veritabanı max_connections ayarı 100 ise güvendeyiz. Ancak yatayda (horizontal) 
 # 4 tane API sunucusu çalıştırırsak 25x4 = 100 limitini doldururuz. Buna dikkat edilmeli!
 
-# postgresql+asyncpg:// → SQLAlchemy'ye asyncpg sürücüsünü kullanmasını söyler
-ASYNC_DATABASE_URL = (
-    f"postgresql+asyncpg://{settings.db_user}:{settings.db_pass}@{settings.db_host}:{settings.db_port}/{settings.db_name}"
-)
+# 1. Önce Docker Compose'dan gelen DATABASE_URL'i okumayı deniyoruz
+env_url = os.getenv("DATABASE_URL")
 
-# asenkron bağlantı motoru oluşturulur, havuzlama ve diğer ayarlar burada yapılır
+if env_url:
+    # Docker'dan geliyorsa asenkron sürücüyü (+asyncpg) url'ye ekliyoruz
+    ASYNC_DATABASE_URL = env_url.replace("postgresql://", "postgresql+asyncpg://")
+else:
+    # Lokal (Docker dışı) testler için config.py (settings) değerlerini kullanıyoruz
+    ASYNC_DATABASE_URL = (
+        f"postgresql+asyncpg://{settings.db_user}:{settings.db_pass}@{settings.db_host}:{settings.db_port}/{settings.db_name}"
+    )
+
+# asenkron bağlantı motoru oluşturulur
 async_engine = create_async_engine(
     ASYNC_DATABASE_URL,
-    echo=False,          # True yaparsan SQL sorgularını terminalde görürsün - şuan gözükmüyor
-    pool_size=10,         # havuzda hazırda bekleyen bağlantı sayısı
+    echo=False,          # True yaparsan SQL sorgularını terminalde görürsün
+    pool_size=10,        # havuzda hazırda bekleyen bağlantı sayısı
     max_overflow=5,      # ani yük artışında açılabilecek ekstra bağlantı
 )
 
