@@ -9,7 +9,7 @@
 from fastapi import APIRouter, HTTPException, Query, Path, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database import get_async_session
+from database import get_async_session # bu endpoint çağırıldığında otomatik olarak db bağlantısını açar
 from api import crud
 from api.models import (
     RecommendationItem,
@@ -28,6 +28,7 @@ router = APIRouter()
 
 
 # ÜRÜNLER
+# tüm ürünleri listeleyen yapı
 @router.get("/products", response_model=list[ProductResponse])
 async def list_products(
     # OOM (Out of Memory) riskini önlemek için sayfalandırma (pagination) eklendi.
@@ -41,7 +42,6 @@ async def list_products(
         ProductResponse(product_id=p.product_id, category_id=p.category_id)
         for p in products
     ]
-
 
 @router.get("/products/{product_id}", response_model=ProductResponse)
 async def get_product(
@@ -108,8 +108,9 @@ async def get_history(
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_async_session),
 ):
-    # kullanıcının görüntüleme geçmişini sayfalı olarak döner. 
+    # veritabanından hem toplam sayıyı hem de istenen sayfadaki kayıtları alır
     total, records = await crud.get_user_history(db, user_id, limit, offset)
+    # sonucu response modeline uygun şekilde inşaa et
     return HistoryResponse(
         user_id=user_id,
         total=total,
@@ -134,6 +135,7 @@ async def add_view(
 ):
     # yeni bir görüntüleme kaydı ekler
     # veritabanına ekledikten sonra oluşturulan kaydın detaylarını döner
+    # crud katmanına veriyi gönderip tabloya yazdır
     new_view = await crud.add_view_event(
         db,
         user_id=event.user_id,
@@ -205,10 +207,15 @@ async def get_bestsellers(
     cached_data = await get_cache(cache_key)
     if cached_data:
         # veri cache'te varsa anında dön
+        # pydantic modeline açarak(unpacking **)
         return BestSellersResponse(**cached_data)
+    # data = {"a": 1, "b": 2} ise;
+    # Model(**data) demek, aslında Model(a=1, b=2) demektir.
 
+    # cache'te yoksa veri tabanına git
     # category_id verilirse o kategoriye özel en çok satanları, verilmezse genel en çok satanları döner
     rows = await crud.get_bestsellers(db, category_id=category_id)
+    # ham veri -> json(sözlük) formatına çevir
     response_data = {
         "category_id": category_id,
         "products": [{"product_id": row[0], "distinct_users": row[1]} for row in rows]

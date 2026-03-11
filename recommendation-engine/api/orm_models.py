@@ -16,9 +16,8 @@ class Product(Base):
     __tablename__ = "products"
 
     # sütun tanımlamaları - primary_key=True → bu sütun birincil anahtar olarak tanımlanır(benzersiz kimlik), autoincrement=True → integer id'ler otomatik artar
-    product_id  = Column(String, primary_key=True)  # UUID kullanarak benzersiz ürün kimliği oluşturur, default olarak uuid.uuid4 fonksiyonunu kullanır
-    category_id = Column(String, nullable=True)  # ürünler kategorilere ayrılabilir, bu sütun opsiyonel ve indekslidir (kategoriye göre sorgular hızlı olur)
-
+    product_id  = Column(String, primary_key=True)  
+    category_id = Column(String, nullable=True)  # bir ürünün kategorisi olmayabilir - nullable
     def __repr__(self):
         # bu nesne print ile ekrana basıldığında veya hata mesajlarında göründüğünde okunabilir bir formatta gösterilmesini sağlar
         return f"<Product id={self.product_id} category_id={self.category_id}>"
