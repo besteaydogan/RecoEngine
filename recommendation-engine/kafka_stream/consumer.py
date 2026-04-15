@@ -1,32 +1,35 @@
 # consumer.py
+# Kafka'dan 'product-views' topic'ini dinleyen asenkron consumer.
+# Gelen mesajları ORM kullanarak veritabanına yazar (toplu commit ile performans artırılır).
+
 import asyncio
 import json
-from aiokafka import AIOKafkaConsumer
-from sqlalchemy import text
 from datetime import datetime
-
-# async ve pooled db bağlantısı kullanılmalı
-from database import async_engine
+from aiokafka import AIOKafkaConsumer
+from sqlalchemy.ext.asyncio import AsyncSession
+from database import AsyncSessionLocal, async_engine
 from config import settings
-from logger_config import setup_logger
+from logger_config import get_logger
+from api.orm_models import UserView, Base
 
-log = setup_logger(__name__)
+log = get_logger(__name__)
 
-# tablo yoksa python anında yaratır
+
 async def setup_database():
+    """Tabloları kontrol eder, yoksa oluşturur (ORM bazlı)."""
     async with async_engine.begin() as conn:
-        await conn.execute(text("""
-            CREATE TABLE IF NOT EXISTS user_views (
-                id SERIAL PRIMARY KEY,
-                user_id VARCHAR(50) NOT NULL,
-                product_id VARCHAR(50) NOT NULL,
-                view_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-        """))
-        log.info("Veritabanı kontrolü: 'user_views' tablosu hazır.")
+        # run_sync ile senkron metadata.create_all asenkron ortamda çalıştırılır
+        await conn.run_sync(Base.metadata.create_all)
+        log.info("Veritabanı tabloları kontrol edildi/hazır.")
+
 
 async def consume_messages():
-    # kod başlamadan tabloyu garantiye alıyoruz
+    """
+    Kafka consumer ana döngüsü.
+    - Tabloları hazırlar.
+    - Her mesajı ORM ile UserView olarak ekler.
+    - Her 50 mesajda bir toplu commit yapar (batch commit).
+    """
     await setup_database()
 
     while True:
@@ -43,53 +46,54 @@ async def consume_messages():
             log.info("Kafka Consumer başlatıldı. 'product-views' topic'ini dinliyor...")
 
         
-            # async_engine zaten kendi içinde bir connection pool yönetir
-            async with async_engine.connect() as conn:
+            # Tek bir session, toplu commit için kullanılacak
+            async with AsyncSessionLocal() as session:
+                batch_size = 0
                 async for message in consumer:
                     event = message.value
-
                     user_id = event.get("userid")
                     product_id = event.get("properties", {}).get("productid")
-                    raw_date = event.get("timestamp") # Kafka'dan gelen metin (string) tarih
+                    raw_date = event.get("timestamp")
 
-                    # --- KRİTİK TARİH DÖNÜŞÜMÜ ---
-                    try:
-                        # 'str' olan tarihi PostgreSQL'in anladığı 'datetime' objesine çeviriyoruz
-                        view_date = datetime.fromisoformat(raw_date)
-                    except:
-                        view_date = datetime.now() # Hata olursa şu anki zamanı ver
-
-                    # Mesaj boşsa atla
+                    # Eksik bilgi varsa bu mesajı atla
                     if not user_id or not product_id:
+                        log.warning(f"Eksik alan: user_id={user_id}, product_id={product_id}")
                         continue
 
-                    # 4. VERİTABANINA KAYDETME (Sorgu)
-                    insert_query = text("""
-                        INSERT INTO user_views (user_id, product_id, view_date)
-                        VALUES (:user_id, :product_id, :view_date)
-                    """)
+                    # Tarih dönüşümü (ISO formatından datetime'a)
+                    try:
+                        view_date = datetime.fromisoformat(raw_date) if raw_date else datetime.now()
+                    except ValueError:
+                        log.warning(f"Geçersiz tarih formatı: {raw_date}, şu anki zaman kullanılacak")
+                        view_date = datetime.now()
 
-                    await conn.execute(
-                        insert_query,
-                        {
-                            "user_id": user_id, 
-                            "product_id": product_id, 
-                            "view_date": view_date
-                        }
+                    # ORM ile yeni UserView kaydı oluştur
+                    new_view = UserView(
+                        user_id=user_id,
+                        product_id=product_id,
+                        view_date=view_date
                     )
+                    session.add(new_view)
+                    batch_size += 1
 
-                    # Kalıcı olarak kaydet
-                    await conn.commit()
-                    print(f"BAŞARILI! Veritabanına kaydedildi: {user_id} - {product_id}", flush=True) # flush=True anında ekrana basar
+                    # Her 50 mesajda bir commit yap (toplu işlem, performans için)
+                    if batch_size >= 50:
+                        await session.commit()
+                        log.debug(f"{batch_size} mesaj toplu olarak commit edildi.")
+                        batch_size = 0
 
-                    log.debug(f"Kaydedildi: Kullanıcı {user_id} -> Ürün {product_id} (view_date: {view_date})")
+                # Döngü sona erdiğinde (normalde sonsuz, ama fallback) kalanları commit et
+                if batch_size > 0:
+                    await session.commit()
+                    log.debug(f"Son {batch_size} mesaj commit edildi.")
 
         except Exception as e:
             log.error(f"Kafka Consumer sırasında hata: {e}", exc_info=True)
             await asyncio.sleep(5)  # Hata durumunda kısa bir bekleme yaparak yeniden dene
         finally:
-            try: await consumer.stop()
-            except: pass
+            if consumer:
+                await consumer.stop()
+                log.info("Kafka Consumer durduruldu.")
         
 if __name__ == "__main__":
     # event loop'u başlat
