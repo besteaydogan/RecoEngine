@@ -34,3 +34,8 @@ package-lock.json
 .coverage.* 
 
 .pnpm-store/
+__pycache__/
+*.pyc
+.env
+venv/
+.vscode/
