@@ -10,11 +10,10 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import select, delete, func # SQL yazmak yerine Python objeleriyle sorgu yazmamıza olanak tanır
-from sqlalchemy.exc import IntegrityError # unique veya foreign key kısıtlamaları ihlal edildiğinde fırlatılan hatadır
-from sqlalchemy.ext.asyncio import AsyncSession # async veritabanı oturumu - tüm crud işlemleri bu oturum üzerinden yürütülür
+from sqlalchemy import select, delete, func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
-# veritabanı tablolarını temsil eden ORM modelleri
 from api.orm_models import (
     Product,
     UserView,
@@ -22,56 +21,46 @@ from api.orm_models import (
     BestSellerGeneral,
 )
 
-# istenen ürün bulunamadığında hata döner 
 class ProductNotFoundError(Exception):
     pass
 
-# ÜRÜNLER
-# tüm ürünleri liste olarak döndürür
+# -------------------- ÜRÜNLER --------------------
+
+# Mini not: Tüm ürünleri sayfalayarak döndürür (limit/offset).
 async def get_all_products(db: AsyncSession, limit: int = 20, offset: int = 0) -> list[Product]:
-    # SELECT * FROM products
     result = await db.execute(select(Product).limit(limit).offset(offset))
-    return result.scalars().all() # product nesnelerinden oluşan bir listeye çevrilir
+    return result.scalars().all()
 
-
-# id üzerinden tek bir ürün bulma - bulunmazsa None döner
+# Mini not: ID'ye göre tek ürün getirir, yoksa None döner.
 async def get_product_by_id(db: AsyncSession, product_id: str) -> Product | None:
-    # SELECT * FROM products WHERE product_id = :product_id
     result = await db.execute(
         select(Product).where(Product.product_id == product_id)
     )
-    # sadece 1 kayıt bekler, yoksa çökmez None döner - aynı id ile birden fazla kayıt varsa hata verir
     return result.scalar_one_or_none()
 
-# kullanıcının görüntüleme geçmişini sayfalandırarak döndürür - user_views
+# -------------------- KULLANICI GEÇMİŞİ --------------------
+
+# Mini not: Kullanıcının görüntüleme geçmişini sayfalar, toplam kayıt sayısıyla birlikte dict listesi döner.
 async def get_user_history(
     db: AsyncSession,
     user_id: str,
     limit: int = 20,
     offset: int = 0,
-) -> tuple[int, list[dict]]: # Dönüş tipini dict yaptık (kolay kullanım için)
-    # toplam kaç kayıt var? - sayfalandırma için şart
-    # SELECT COUNT(*) FROM user_views WHERE user_id = :user_id
+) -> tuple[int, list[dict]]:
     count_result = await db.execute(
         select(func.count()).where(UserView.user_id == user_id)
     )
     total = count_result.scalar_one()
 
-    # JOIN işlemi: UserView ve Product birleştiriliyor
-    # order_by(desc) -> en son bakılan ürün en üstte görünsün
     records_result = await db.execute(
         select(UserView, Product.category_id)
-        .outerjoin(Product, UserView.product_id == Product.product_id) # bir ürün silindiğinde ürün bilgisi olmasa bile kullanıcının oraya tıkladığı bilgisi(geçmiş) kaybolmaz
+        .outerjoin(Product, UserView.product_id == Product.product_id)
         .where(UserView.user_id == user_id)
         .order_by(UserView.view_date.desc())
         .limit(limit)
         .offset(offset)
     )
     
-    # gelen ham veriyi dict listesine çeviriyoruz
-    # uv -> user_views tablosunda tüm sütunları içeren ORM objesi
-    # cat_id -> Product tablosundan JOIN ile gelen tek bir değer
-    # record_result -> [(<UserView Objesi>, 5), (<UserView Objesi>, 12), ...]
     records = []
     for uv, cat_id in records_result:
         records.append({
@@ -81,47 +70,39 @@ async def get_user_history(
             "view_date": uv.view_date,
             "category_id": cat_id
         })
-
     return total, records
 
-# kullanıcının bir ürünü görüntülediğini kaydeder — INSERT INTO user_views ...
-# user_views tablosuna yeni bir kayıt ekler. 
-# view_date verilmezse DB server_default (CURRENT_TIMESTAMP) kullanır.
+# Mini not: Kullanıcının bir ürünü görüntüleme olayını ekler; ürün yoksa ProductNotFoundError fırlatır.
 async def add_view_event(
     db: AsyncSession,
     user_id: str,
     product_id: str,
     view_date: Optional[datetime] = None,
 ) -> UserView:
-    # view_date varsa ekler, yoksa boş bırakıp DB varsayılanına bırakır
     new_view = UserView(
         user_id=user_id,
         product_id=product_id,
         **({"view_date": view_date} if view_date else {}),
     )
-    # nesneyi session'a ekler
-    db.add(new_view) # nesne session'a eklenir
-    
+    db.add(new_view)
     try:
-        await db.commit() # veritabanına yazmadan önce yeni kaydı işler - ID ve timestamp gibi otomatik alanlar doldurulur
-        await db.refresh(new_view) # yeni kaydın ID'si ve timestamp gibi otomatik alanları doldurulur
+        await db.commit()
+        await db.refresh(new_view)
+        # selectinload satırını TAMAMEN SİL
     except IntegrityError:
-        await db.rollback() # hata durumunda işlemi geri alır
+        await db.rollback()
         raise ProductNotFoundError(f"Ürün '{product_id}' bulunamadı.")
-    return new_view # id'si olan tam bir nesne döner
+    return new_view
 
-# Kullanıcının tüm görüntüleme geçmişini siler 
-# DELETE FROM user_views WHERE user_id = :user_id
+# Mini not: Kullanıcının tüm görüntüleme geçmişini siler, silinen satır sayısını döner.
 async def delete_user_history(db: AsyncSession, user_id: str) -> int:
     result = await db.execute(
         delete(UserView).where(UserView.user_id == user_id)
     )
     await db.commit()
-    return result.rowcount # silinen kayıt satır sayısını döndürür
+    return result.rowcount
 
-# kullanıcının belirli bir ürüne ait görüntüleme kayıtlarını siler 
-# DELETE FROM user_views WHERE user_id = :user_id AND product_id = :product_id
-# execute -> işaretleme , commit -> kalıcı diske yazar
+# Mini not: Kullanıcının belirli bir ürüne ait tek görüntüleme kaydını siler.
 async def delete_single_view(
     db: AsyncSession, user_id: str, product_id: str
 ) -> int:
@@ -132,30 +113,25 @@ async def delete_single_view(
         )
     )
     await db.commit()
-    return result.rowcount # silinen kayıt satır sayısı döner
+    return result.rowcount
 
-# rowcount önemi
-# işlem tamam! deyip geçmesin kayıt yoksa yani silinen satır yoksa uyarısını versin
+# -------------------- ÖNERİ SİSTEMİ --------------------
 
-# ÖNERİ SİSTEMİ
-# kullanıcının en çok görüntülediği ürünlerin kategorilerini döner
+# Mini not: Kullanıcının en çok görüntülediği kategorileri (limit kadar) döner.
 async def get_user_top_categories(
     db: AsyncSession, user_id: str, limit: int = 3
 ) -> list[str]:
     result = await db.execute(
         select(Product.category_id)
-        .join(UserView, UserView.product_id == Product.product_id) # kullanıcının görüntülediği ürünler ile ürün tablosunu birleştirir - user_views ve product tablosu
-        .where(UserView.user_id == user_id) # sadece belirli bir kullanıcıya ait görüntüleme kayıtlarını filtreler
-        .group_by(Product.category_id) # her kategori için gruplama yapar
-        .order_by(func.count().desc()) # hangi kategori en çok izlenmişse onu en üste alır.
-        .limit(limit) # limit yukarıda 3
+        .join(UserView, UserView.product_id == Product.product_id)
+        .where(UserView.user_id == user_id)
+        .group_by(Product.category_id)
+        .order_by(func.count().desc())
+        .limit(limit)
     )
-    # fetchall() ile gelen tuple listesini tekil string listesine dönüştürür (List Comprehension).
     return [row[0] for row in result.fetchall()]
-    # her demetin ilk elemanını alarak düz bir string listesi döner. Örneğin: [('electronics',), ('books',), ('clothing',)] → ['electronics', 'books', 'clothing']
 
-# kategoriye özel en çok satılan ürünleri döner — 
-# SELECT product_id FROM best_sellers_by_category 
+# Mini not: Verilen kategori listesine göre en çok satan ürünleri (product_id, category_id) döner.
 async def get_recommendations_by_categories(
     db: AsyncSession, category_ids: list[str], limit: int = 10
 ) -> list[tuple[str, str]]:
@@ -165,12 +141,9 @@ async def get_recommendations_by_categories(
         .order_by(BestSellerByCategory.distinct_users.desc())
         .limit(limit)
     )
-    return result.fetchall() 
+    return result.fetchall()
 
-# kategori bağımsız genel en çok satılan ürünleri döner (fallback) —
-# SELECT product_id FROM best_sellers_general
-# ORDER BY distinct_users DESC
-# LIMIT :limit
+# Mini not: Genel en çok satan ürünleri (product_id, category_id) döner (fallback).
 async def get_general_bestsellers(
     db: AsyncSession, limit: int = 10
 ) -> list[tuple[str, str]]:
@@ -180,30 +153,27 @@ async def get_general_bestsellers(
         .order_by(BestSellerGeneral.distinct_users.desc())
         .limit(limit)
     )
-    return result.fetchall() # [(prod_id, cat_id), ...] şeklinde bir liste döner
+    return result.fetchall()
 
-# EN ÇOK SATANLAR
-# kategoriye özel veya genel en çok satan ürünleri döner
-# SELECT product_id, distinct_users FROM best_sellers_by_category
+# -------------------- EN ÇOK SATANLAR --------------------
+
+# Mini not: Kategori ID verilirse o kategoriye özel, yoksa genel en çok satanları (product_id, distinct_users) döner.
 async def get_bestsellers(
     db: AsyncSession,
     category_id: Optional[str] = None,
     limit: int = 10,
 ) -> list[tuple[str, int]]:
-    # eğer kategori belirtilmişse kategoriye özel çok satanlar tablosuna sorgu atar
     if category_id:
         result = await db.execute(
-            select(BestSellerByCategory.product_id, BestSellerByCategory.distinct_users,)
+            select(BestSellerByCategory.product_id, BestSellerByCategory.distinct_users)
             .where(BestSellerByCategory.category_id == category_id)
             .order_by(BestSellerByCategory.distinct_users.desc())
             .limit(limit)
         )
-    # eğer kategori belirtilmemişse genel çok satanlar tablosuna sorgu atar
     else:
         result = await db.execute(
-            select(BestSellerGeneral.product_id, BestSellerGeneral.distinct_users,)
+            select(BestSellerGeneral.product_id, BestSellerGeneral.distinct_users)
             .order_by(BestSellerGeneral.distinct_users.desc())
             .limit(limit)
         )
-    # fetchall() ile tüm eşleşen satırları bir liste içinde tuple olarak [(product_id, count), ...] döner.
     return result.fetchall()
