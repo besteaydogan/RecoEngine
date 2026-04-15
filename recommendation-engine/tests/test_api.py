@@ -1,3 +1,7 @@
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
 import pytest
 import time
 from fastapi.testclient import TestClient
@@ -267,3 +271,12 @@ def test_wrong_method(client):
 # olmayan endpoint'e istek atıldığında 404 Not Found dönmeli
 def test_nonexistent_endpoint(client):
     assert client.get("/api/this-does-not-exist").status_code == 404
+
+# python -m pytest tests/test_api.py -v
+# bu komut bazı yüzdeler veriyor, bu yüzdeler testin ilerleme yüzdesini gösterir.
+
+# coverage komutu
+# python -m pytest --cov=. --cov-report=html -v
+# pytest --cov=. --cov-report=html --cov-report=term -v
+# *************************
+# start htmlcov\index.html
