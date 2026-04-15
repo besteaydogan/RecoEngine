@@ -1,16 +1,17 @@
 # endpoints.py
 # Tüm HTTP endpoint'leri burada tanımlanır.
 # İş mantığı crud.py'de; HTTP yönetimi (path, status code, hata) burada.
-#
-# GEÇİŞ TAMAMLANDI:
-#   Tüm endpoint'ler artık async SQLAlchemy + crud.py kullanıyor.
-#   psycopg2 ve ham SQL bu dosyadan tamamen kaldırıldı.
 
+# FastAPI'nin temel araçları: router, HTTPException, Query, Path, Dependency Injection (Depends)
 from fastapi import APIRouter, HTTPException, Query, Path, Depends
+# Asenkron veritabanı oturumu tipi (SQLAlchemy)
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database import get_async_session # bu endpoint çağırıldığında otomatik olarak db bağlantısını açar
+# Veritabanı oturumu bağımlılığını sağlayan fonksiyon (get_async_session)
+from database import get_async_session
+# Tüm veritabanı işlemlerini içeren CRUD fonksiyonları
 from api import crud
+# Pydantic modelleri (request/response doğrulama ve serileştirme)
 from api.models import (
     RecommendationItem,
     RecommendationResponse,
@@ -22,95 +23,106 @@ from api.models import (
     BestSellerItem,
     BestSellersResponse,
 )
+# Redis önbellek yardımcıları (get_cache, set_cache)
 from cache import get_cache, set_cache
-# tüm endpoint'ler bu router'a eklenir, sonra main.py'de FastAPI'ye tanıtılır
+
+# Tüm endpoint'ler bu router'a eklenir, sonra main.py'de FastAPI'ye tanıtılır
 router = APIRouter()
 
 
-# ÜRÜNLER
-# tüm ürünleri listeleyen yapı
+# -------------------- ÜRÜNLER --------------------
+
+# GET /api/products - Tüm ürünleri sayfalayarak listele
 @router.get("/products", response_model=list[ProductResponse])
 async def list_products(
-    # OOM (Out of Memory) riskini önlemek için sayfalandırma (pagination) eklendi.
+    # Sayfalama parametreleri: limit (1-100 arası, varsayılan 20), offset (0 ve üstü)
     limit: int = Query(default=20, ge=1, le=100, description="Dönecek maksimum ürün sayısı"),
     offset: int = Query(default=0, ge=0, description="Atlanacak ürün sayısı"),
+    # Dependency Injection ile otomatik olarak yeni bir async session alınır
     db: AsyncSession = Depends(get_async_session)
 ):
-    # crud.py artık limit ve offset parametrelerini alıyor
+    # crud fonksiyonu limit/offset ile veritabanından ürünleri çeker
     products = await crud.get_all_products(db, limit=limit, offset=offset)
+    # Her bir Product ORM nesnesini ProductResponse modeline dönüştür
     return [
         ProductResponse(product_id=p.product_id, category_id=p.category_id)
         for p in products
     ]
 
+# GET /api/products/{product_id} - Tek bir ürünü ID ile getir
 @router.get("/products/{product_id}", response_model=ProductResponse)
 async def get_product(
-    # url'den gelen product_i'yi alır ve uzunluğunu doğrular, sonra veritabanından çekip döner
+    # Path parametresi: min_length ve max_length ile doğrulama
     product_id: str = Path(..., min_length=1, max_length=100),
     db: AsyncSession = Depends(get_async_session),
 ):
     product = await crud.get_product_by_id(db, product_id)
-    # ürün veritabanında yoksa istemciye 404 Not Found hatası döner, varsa detaylarıyla birlikte cevaba eklenir
+    # Eğer ürün yoksa HTTP 404 hatası fırlat
     if not product:
         raise HTTPException(status_code=404, detail=f"Ürün bulunamadı: {product_id}")
-    # ürün bulunduysa response modeline çevirip döndürürüz 
     return ProductResponse(
         product_id=product.product_id,
         category_id=product.category_id,
     )
 
-# ÖNERİ SİSTEMİ - service layer mantığı
-# kullanıcıya özel öneriler döner. Mantık:
-#   1. Kullanıcının en çok baktığı 3 kategoriyi bul (user_views + products JOIN)
-#   2. Bu kategorilerdeki en çok satılan ürünleri al (best_sellers_by_category)
-#   3. 5'ten az öneri varsa genel en çok satanlarla tamamla (fallback)
+
+# -------------------- ÖNERİ SİSTEMİ (kişiselleştirilmiş) --------------------
+
+# GET /api/recommendations/{user_id} - Kullanıcıya özel ürün önerileri döner
 @router.get("/recommendations/{user_id}", response_model=RecommendationResponse)
 async def get_recommendations(
     user_id: str = Path(..., min_length=1, max_length=50),
     db: AsyncSession = Depends(get_async_session),
 ):
-    # Adım 1 — kişiselleştirilmiş kategoriler
+    # Adım 1: Kullanıcının en çok görüntülediği 3 kategoriyi bul
     user_categories = await crud.get_user_top_categories(db, user_id, limit=3)
     recommendations_list = []
-    existing_ids = set()  # tekrar eden ürün eklememek için kontrol seti
+    existing_ids = set()  # Aynı ürünü birden fazla kez eklememek için kontrol seti
 
     if user_categories:
-        # Adım 2 — kategoriye özel öneriler
+        # Adım 2: Bu kategorilerdeki en çok satan ürünleri al (10 adet)
         category_recs = await crud.get_recommendations_by_categories(db, user_categories, limit=10)
         for product_id, category_id in category_recs:
             if product_id not in existing_ids:
-                recommendations_list.append({"product_id": product_id, "category_id": category_id, "personalized": True})
+                recommendations_list.append({
+                    "product_id": product_id,
+                    "category_id": category_id,
+                    "personalized": True   # Kişiselleştirilmiş öneri işareti
+                })
                 existing_ids.add(product_id)
 
+    # Adım 3: Eğer kişiselleştirilmiş öneri sayısı 5'ten azsa, genel en çok satanlarla tamamla (fallback)
     if len(recommendations_list) < 5:
-        # Adım 3 — fallback: genel en çok satanlar
         general_recs = await crud.get_general_bestsellers(db, limit=10)
         for product_id, category_id in general_recs:
             if product_id not in existing_ids:
-                recommendations_list.append({"product_id": product_id, "category_id": category_id, "personalized": False})
+                recommendations_list.append({
+                    "product_id": product_id,
+                    "category_id": category_id,
+                    "personalized": False  # Genel öneri (kişiselleştirilmemiş)
+                })
                 existing_ids.add(product_id)
             if len(recommendations_list) >= 10:
                 break
 
+    # En fazla 10 öneri döndür
     return RecommendationResponse(
         user_id=user_id,
         recommendations=recommendations_list[:10],
     )
 
 
-# KULLANICI GEÇMİŞİ
-# kullanıcının görüntüleme geçmişini yönetmek için endpoint'ler: ekleme, listeleme, silme
+# -------------------- KULLANICI GEÇMİŞİ --------------------
+
+# GET /api/history/{user_id} - Kullanıcının görüntüleme geçmişini sayfalı olarak getir
 @router.get("/history/{user_id}", response_model=HistoryResponse)
 async def get_history(
     user_id: str = Path(..., min_length=1, max_length=100),
-    # sayfalama (pagination): limit ve offset, sırasıyla dönecek kayıt sayısı ve başlangıç noktası
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_async_session),
 ):
-    # veritabanından hem toplam sayıyı hem de istenen sayfadaki kayıtları alır
     total, records = await crud.get_user_history(db, user_id, limit, offset)
-    # sonucu response modeline uygun şekilde inşaa et
     return HistoryResponse(
         user_id=user_id,
         total=total,
@@ -126,37 +138,38 @@ async def get_history(
         ],
     )
 
-# kullanıcının bir ürünü görüntülediğini kaydeder 
-# view_date verilmezse veritabanı sunucu zamanını kullanır
+# POST /api/history - Kullanıcının bir ürünü görüntülediğini kaydet (201 Created)
 @router.post("/history", response_model=ViewRecord, status_code=201)
 async def add_view(
     event: ViewEvent,
     db: AsyncSession = Depends(get_async_session),
 ):
-    # yeni bir görüntüleme kaydı ekler
-    # veritabanına ekledikten sonra oluşturulan kaydın detaylarını döner
-    # crud katmanına veriyi gönderip tabloya yazdır
+    # Görüntüleme kaydını ekle
     new_view = await crud.add_view_event(
         db,
         user_id=event.user_id,
         product_id=event.product_id,
         view_date=event.view_date,
     )
+    
+    # Ürün bilgisini al (kategori ID'si için)
+    product = await crud.get_product_by_id(db, event.product_id)
+    category_id = product.category_id if product else None
+    
     return ViewRecord(
         id=new_view.id,
         user_id=new_view.user_id,
         product_id=new_view.product_id,
         view_date=new_view.view_date,
+        category_id=category_id,   # Artık doğru değer
     )
 
-# kullanıcının tüm görüntüleme geçmişini siler veya belirli bir ürüne ait kayıtları siler
-# silme işlemi başarılıysa kaç kaydın silindiği bilgisini döner, kullanıcı veya kayıt bulunamazsa 404 hatası verir
+# DELETE /api/history/{user_id} - Kullanıcının tüm geçmişini sil
 @router.delete("/history/{user_id}", response_model=DeleteResponse)
 async def delete_history(
     user_id: str = Path(..., min_length=1, max_length=100),
     db: AsyncSession = Depends(get_async_session),
 ):
-    # kullanıcının tüm görüntüleme geçmişini siler
     deleted_count = await crud.delete_user_history(db, user_id)
     if deleted_count == 0:
         raise HTTPException(
@@ -169,7 +182,7 @@ async def delete_history(
         message=f"{user_id} için {deleted_count} kayıt silindi.",
     )
 
-# kullanıcının belirli bir ürüne ait görüntüleme kayıtlarını siler
+# DELETE /api/history/{user_id}/{product_id} - Belirli bir ürüne ait geçmiş kaydını sil
 @router.delete("/history/{user_id}/{product_id}", response_model=DeleteResponse)
 async def delete_single_view(
     user_id: str = Path(..., min_length=1, max_length=100),
@@ -189,39 +202,36 @@ async def delete_single_view(
     )
 
 
-# EN ÇOK SATANLAR
-# kategoriye özel veya genel en çok satan ürünleri döner.
+# -------------------- EN ÇOK SATANLAR (önbellekli) --------------------
+
+# GET /api/bestsellers?category_id=... - Kategori bazlı veya genel en çok satanlar
 @router.get("/bestsellers", response_model=BestSellersResponse)
 async def get_bestsellers(
-    # category_id opsiyonel - query parameter - girilmezse none olur
+    # Query parametresi, opsiyonel (None olabilir)
     category_id: str = Query(
         default=None,
         description="Dolu: o kategorinin en çok satanları. Boş: genel liste.",
     ),
     db: AsyncSession = Depends(get_async_session),
 ):
-    # cahce anahtarı belirleme
+    # Önbellek anahtarı: "bestsellers:all" veya "bestsellers:electronics" gibi
     cache_key = f"bestsellers:{category_id}" if category_id else "bestsellers:all"
 
-    # cache'den veri al
+    # Önce Redis'ten kontrol et
     cached_data = await get_cache(cache_key)
     if cached_data:
-        # veri cache'te varsa anında dön
-        # pydantic modeline açarak(unpacking **)
+        # Önbellekte varsa direkt dön (Pydantic modeline unpack ederek)
         return BestSellersResponse(**cached_data)
-    # data = {"a": 1, "b": 2} ise;
-    # Model(**data) demek, aslında Model(a=1, b=2) demektir.
 
-    # cache'te yoksa veri tabanına git
-    # category_id verilirse o kategoriye özel en çok satanları, verilmezse genel en çok satanları döner
+    # Önbellek yoksa veritabanına sor
     rows = await crud.get_bestsellers(db, category_id=category_id)
-    # ham veri -> json(sözlük) formatına çevir
+    # Veriyi response modelinin beklediği formata dönüştür
     response_data = {
         "category_id": category_id,
         "products": [{"product_id": row[0], "distinct_users": row[1]} for row in rows]
     }
 
-    # sonucu redise yaz
-    await set_cache(cache_key, response_data, expire=3600)  # 1 saat geçerlilik
+    # 1 saat boyunca önbelleğe al
+    await set_cache(cache_key, response_data, expire=3600)
 
     return BestSellersResponse(**response_data)
