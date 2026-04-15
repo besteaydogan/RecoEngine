@@ -1,30 +1,66 @@
 # cache.py
+# Redis önbellek işlemlerini yönetir (get, set, pattern delete).
+# Tüm API ve ETL süreçleri bu modül üzerinden cache'e erişir.
+
 import json
 import redis.asyncio as redis
 from config import settings
-from logger_config import setup_logger
+from logger_config import get_logger   
 
-# logger'ı başlat
-log = setup_logger(__name__)
+# Logger'ı al (modül adıyla)
+log = get_logger(__name__)
 
-# decode_responses=True, Redis'ten dönen byte'ları otomatik olarak string'e çevirir, böylece her seferinde decode etmek zorunda kalmazsınız
+# Redis bağlantısı (tek örnek - global)
+# decode_responses=True → Redis'ten dönen byte'lar otomatik string'e çevrilir
 redis_client = redis.from_url(settings.redis_url, decode_responses=True)
 
 async def get_cache(key: str) -> dict | list | None:
+    """
+    Belirtilen anahtara ait cache verisini döndürür.
+    - Varsa: JSON string'i çözümlenir (dict/list) ve log'a "Cache Hit" yazılır.
+    - Yoksa: None döner, "Cache Miss" log'lanır.
+    """
     try:
         data = await redis_client.get(key)
         if data:
             log.debug(f"[CACHE] Cache Hit: {key}")
-            return json.loads(data)  # JSON string'ini Python dict veya listeye çevirir
+            return json.loads(data)   # JSON → Python nesnesi
         log.debug(f"[CACHE] Cache Miss: {key}")
         return None
     except Exception as e:
         log.error(f"Cache'ten veri alınırken hata: {e}")
         return None
-    
+
 async def set_cache(key: str, value: dict | list, expire: int = 3600) -> None:
+    """
+    Verilen anahtar ve değeri JSON formatında Redis'e kaydeder.
+    - expire: saniye cinsinden yaşam süresi (varsayılan 1 saat)
+    """
     try:
-        await redis_client.set(key, json.dumps(value), ex=expire)  # Python dict veya listeyi JSON string'ine çevirir ve Redis'e kaydeder
+        await redis_client.set(key, json.dumps(value), ex=expire)
         log.debug(f"[CACHE] Cache Set: {key} (expire: {expire}s)")
     except Exception as e:
         log.error(f"Cache'e veri kaydedilirken hata: {e}")
+
+async def delete_cache_pattern(pattern: str) -> int:
+    """
+    Belirtilen pattern'e uyan tüm anahtarları siler.
+    Örn: delete_cache_pattern("bestsellers:*")
+    Dönen değer: silinen anahtar sayısı.
+    """
+    try:
+        deleted_count = 0
+        async for key in redis_client.scan_iter(match=pattern):
+            await redis_client.delete(key)
+            deleted_count += 1
+        log.info(f"[CACHE] Deleted {deleted_count} keys matching pattern: {pattern}")
+        return deleted_count
+    except Exception as e:
+        log.error(f"Cache pattern silme hatası: {e}")
+        return 0
+
+# ETL işlemi için doğrudan redis_client kullanılabilir.
+# Alternatif olarak aşağıdaki fonksiyon, mevcut client'ı döndürür (opsiyonel).
+async def get_redis_client():
+    """Redis client örneğini döndürür (etl.py gibi modüllerin kullanımı için)."""
+    return redis_client
