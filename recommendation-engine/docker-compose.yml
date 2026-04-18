@@ -212,3 +212,6 @@ networks:
   kafka-network:
     name: kafka-network
     driver: bridge
+
+# .\venv\Scripts\activate
+# docker-compose up -d --build
