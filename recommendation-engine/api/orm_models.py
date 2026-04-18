@@ -5,6 +5,7 @@
 from sqlalchemy import Column, String, Integer, DateTime, BigInteger, func, ForeignKey, PrimaryKeyConstraint
 from sqlalchemy.orm import DeclarativeBase, relationship
 
+# SQLAlchemy ORM'de tüm veritabanı tablosu modellerinin miras alarak tablo olarak tanımlanmasını sağlayan temel sınıftır.
 class Base(DeclarativeBase):
     pass
 
