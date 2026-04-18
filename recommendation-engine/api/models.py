@@ -2,6 +2,9 @@
 # Dış dünyaya hangi formatta cevap vereceğimizi burada belirliyoruz.
 # Bu dosya tamamen HTTP katmanına aittir — veritabanıyla ilgisi yok.
 
+# istemciye hangi alanları içeren bir JSON döneceğini (HistoryResponse, ProductResponse gibi modellerle response şeması) tanımlayarak,
+# CRUD katmanından gelen ham veri ile HTTP katmanı arasında bir veri doğrulama ve biçimlendirme köprüsü görevi görür.
+
 from pydantic import BaseModel, Field
 from typing import List, Optional
 from datetime import datetime
