@@ -73,38 +73,41 @@ ON CONFLICT (category_id, product_id) DO UPDATE
         calculated_at  = EXCLUDED.calculated_at;
 """
 
+# Bu fonksiyon ETL (Extract-Transform-Load) işlemini çalıştırır:
+# - Veritabanındaki en çok satan ürünleri hesaplar
+# - Önbelleği (Redis) temizler
 
 async def run_etl() -> None:
-    start = datetime.now()
-    log.info("ETL başlatıldı")
+    start = datetime.now()                     # Başlangıç zamanını al (süre hesaplamak için)
+    log.info("ETL başlatıldı")                 # Log'a "ETL başladı" yaz
 
-    redis_client = None
+    redis_client = None                        # Redis bağlantısı için değişken (henüz yok)
     try:
-        redis_client = await get_redis_client()
+        redis_client = await get_redis_client() # Redis'e bağlan (cache modülünden)
 
-        async with async_engine.begin() as conn:
+        async with async_engine.begin() as conn:   # Veritabanı oturumu aç (async engine ile)
             log.info("Tablo şemaları kontrol ediliyor...")
-            await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(Base.metadata.create_all)  # Tablolar yoksa oluştur (senkron çalıştır)
 
             log.info("[1/2] Genel en çok satanlar hesaplanıyor...")
-            await conn.execute(text(GENERAL_BESTSELLERS_QUERY))
+            await conn.execute(text(GENERAL_BESTSELLERS_QUERY))  # Genel en çok satanları hesaplayan SQL sorgusunu çalıştır
             log.info("      best_sellers_general güncellendi ✓")
 
             log.info("[2/2] Kategori bazlı en çok satanlar hesaplanıyor...")
-            await conn.execute(text(CATEGORY_BESTSELLERS_QUERY))
+            await conn.execute(text(CATEGORY_BESTSELLERS_QUERY))  # Kategori bazlı sorguyu çalıştır
             log.info("      best_sellers_by_category güncellendi ✓")
 
-        if redis_client:
-            await redis_client.delete("bestsellers:all")
-            keys = []
-            async for key in redis_client.scan_iter("bestsellers:*"):
-                keys.append(key)
-            if keys:
-                await redis_client.delete(*keys)
-            log.info(f"Cache temizlendi")
+        if redis_client:                       # Eğer Redis bağlantısı varsa
+            await redis_client.delete("bestsellers:all")  # Genel önbellek anahtarını sil
+            keys = []                          # Silinecek anahtarları toplamak için boş liste
+            async for key in redis_client.scan_iter("bestsellers:*"):  # "bestsellers:" ile başlayan tüm anahtarları tara
+                keys.append(key)               # Her bulunan anahtarı listeye ekle
+            if keys:                           # Eğer silinecek anahtar varsa
+                await redis_client.delete(*keys)  # Hepsini tek komutla sil
+            log.info(f"Cache temizlendi")      # Log'a önbelleğin temizlendiğini yaz
 
-        elapsed = (datetime.now() - start).total_seconds()
-        log.info(f"ETL tamamlandı — süre: {elapsed:.2f}s")
+        elapsed = (datetime.now() - start).total_seconds()  # Geçen süreyi hesapla (saniye)
+        log.info(f"ETL tamamlandı — süre: {elapsed:.2f}s")   # Başarılı bitiş mesajı
 
-    except Exception as e:
-        log.error(f"ETL sürecinde beklenmedik hata: {e}")
+    except Exception as e:                     # Herhangi bir hata olursa
+        log.error(f"ETL sürecinde beklenmedik hata: {e}")  # Hatayı logla (işlem kesilir)
