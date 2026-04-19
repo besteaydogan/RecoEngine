@@ -19,6 +19,7 @@ class RecommendationItem(BaseModel):
 class RecommendationResponse(BaseModel):
     user_id: str
     recommendations: List[RecommendationItem]   # ["prod_1", "prod_2", ...]
+    type: str 
 
 
 # ── Görüntüleme geçmişi ───────────────────────────────────────────────────────
