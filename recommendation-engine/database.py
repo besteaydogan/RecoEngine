@@ -65,3 +65,6 @@ async def init_async_engine():
 async def close_async_engine():
     await async_engine.dispose()
     print("[DB] Async engine closed")
+
+# dispose() tüm aktif bağlantı havuzunu temizler ve kapatır; uygulama kapanırken kaynak sızıntısını önlemek için close_async_engine içinde çağrılır.
+
