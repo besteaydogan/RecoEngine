@@ -45,7 +45,7 @@ def test_view_record_valid():
         id=1,
         user_id="u1",
         product_id="p1",
-        view_date=now   # Doğru field adı: view_date (view_time değil!)
+        view_date=now  
     )
     assert record.id == 1
     assert record.view_date == now
