@@ -46,18 +46,24 @@ def create_scheduler(mode: str = "cron", **kwargs) -> AsyncIOScheduler:
     return scheduler
 
 async def main():
-    """Ana asenkron fonksiyon: scheduler'ı başlatır ve çalışır durumda tutar."""
     print("[SCHEDULER] Başlatılıyor...")
     
-    # Test modu: her 10 saniyede bir ETL çalıştır (saniyeyi doğru parametre olarak gönder)
+    # --- YENİ: Başlangıçta hemen bir kez ETL çalıştır ---
+    print("[SCHEDULER] İlk ETL işlemi başlatılıyor...")
+    try:
+        await run_etl()
+        print("[SCHEDULER] İlk ETL başarıyla tamamlandı.")
+    except Exception as e:
+        print(f"[SCHEDULER] İlk ETL hatası: {e} (zamanlanmış işler devam edecek)")
+    # ----------------------------------------------------
+    
+    # Test modu: her 10 saniyede bir ETL çalıştır
     scheduler = create_scheduler(mode="interval", seconds=10, minutes=0)
     
-    # Scheduler'ı başlat
     scheduler.start()
     log.info("[SCHEDULER] Çalışıyor. Durdurmak için Ctrl+C basın.")
     
     try:
-        # Sonsuz döngü ile uygulamayı canlı tut (asyncio event loop'u çalışır)
         while True:
             await asyncio.sleep(1)
     except (KeyboardInterrupt, SystemExit):
