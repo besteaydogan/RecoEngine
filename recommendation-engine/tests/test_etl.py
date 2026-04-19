@@ -7,48 +7,84 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch, ANY
 from batch.etl import run_etl
 
+
+# ─── YARDIMCI: async generator mock ────────────────────────────────────────────
+# Sorun: redis_client.scan_iter() → "async for" ile kullanılıyor.
+# "async for" döngüsü __aiter__ ve __anext__ protokolü bekler.
+# Düz AsyncMock veya MagicMock bunu karşılamaz → 'got coroutine' hatası.
+# Çözüm: gerçek bir async generator fonksiyonu tanımlayıp mock'a bağlamak.
+async def async_iter(items):
+    """Verilen listeyi async generator olarak yield eder."""
+    for item in items:
+        yield item
+
+
+# ─── TEST 1: Başarılı ETL akışı ─────────────────────────────────────────────────
 @pytest.mark.asyncio
 async def test_run_etl_success():
     mock_conn = MagicMock()
-    mock_conn.run_sync = MagicMock()
+
+    # DÜZELTME 1: run_sync → await conn.run_sync(...) şeklinde çağrılıyor.
+    # MagicMock awaitable değildir → AsyncMock olmalı.
+    mock_conn.run_sync = AsyncMock()
+
+    # execute zaten AsyncMock → await conn.execute(...) için doğru
     mock_conn.execute = AsyncMock()
 
+    # async with async_engine.begin() as conn: → aenter/aexit gerekli
     mock_begin = AsyncMock()
     mock_begin.__aenter__ = AsyncMock(return_value=mock_conn)
-    mock_begin.__aexit__ = AsyncMock()
+    mock_begin.__aexit__ = AsyncMock(return_value=False)
 
     mock_engine = MagicMock()
     mock_engine.begin = MagicMock(return_value=mock_begin)
 
-    mock_redis = AsyncMock()
-    mock_redis.scan_iter = MagicMock()
-    mock_redis.scan_iter.return_value.__aiter__ = MagicMock(return_value=iter(["bestsellers:electronics", "bestsellers:books"]))
+    # DÜZELTME 2: scan_iter → "async for" döngüsünde kullanılıyor.
+    # Düz MagicMock veya AsyncMock __aiter__ protokolünü karşılamaz.
+    # Çözüm: scan_iter'i, async_iter() generator'ını döndüren normal bir fonksiyon yap.
+    mock_redis = MagicMock()
+    mock_redis.delete = AsyncMock()
+    mock_redis.scan_iter = MagicMock(
+        return_value=async_iter(["bestsellers:electronics", "bestsellers:books"])
+    )
 
     with patch("batch.etl.async_engine", mock_engine), \
          patch("batch.etl.get_redis_client", AsyncMock(return_value=mock_redis)), \
-         patch("batch.etl.text", return_value=ANY):   # ← text mock'u eklendi
+         patch("batch.etl.text", return_value=ANY):
 
         await run_etl()
 
+    # run_sync bir kez çağrıldı mı? (Base.metadata.create_all için)
     mock_conn.run_sync.assert_called_once()
-    assert mock_conn.execute.await_count >= 2
-    mock_redis.delete.assert_any_call("bestsellers:all")
-    # ... pattern silme kontrolü ...
 
+    # execute en az 2 kez çağrıldı mı? (GENERAL + CATEGORY sorguları)
+    assert mock_conn.execute.await_count >= 2
+
+    # Cache temizleme: "bestsellers:all" silindi mi?
+    mock_redis.delete.assert_any_call("bestsellers:all")
+
+
+# ─── TEST 2: Veritabanı hatası durumu ──────────────────────────────────────────
 @pytest.mark.asyncio
 async def test_run_etl_database_error():
     mock_conn = MagicMock()
-    mock_conn.run_sync = MagicMock(side_effect=Exception("DB connection lost"))
+
+    # DÜZELTME: run_sync → AsyncMock + side_effect ile hata simüle edilir.
+    # Eski kodda MagicMock(side_effect=...) kullanılıyordu;
+    # ama etl.py'de "await conn.run_sync(...)" var → AsyncMock zorunlu.
+    mock_conn.run_sync = AsyncMock(side_effect=Exception("DB connection lost"))
     mock_conn.execute = AsyncMock()
 
     mock_begin = AsyncMock()
     mock_begin.__aenter__ = AsyncMock(return_value=mock_conn)
-    mock_begin.__aexit__ = AsyncMock()
+    mock_begin.__aexit__ = AsyncMock(return_value=False)
 
     mock_engine = MagicMock()
     mock_engine.begin = MagicMock(return_value=mock_begin)
 
-    mock_redis = AsyncMock()
+    # Hata durumunda redis'e hiç ulaşılmamalı — basit MagicMock yeterli
+    mock_redis = MagicMock()
+    mock_redis.delete = AsyncMock()
 
     with patch("batch.etl.async_engine", mock_engine), \
          patch("batch.etl.get_redis_client", AsyncMock(return_value=mock_redis)), \
@@ -56,7 +92,13 @@ async def test_run_etl_database_error():
 
         await run_etl()
 
-    mock_log.error.assert_called_once_with("ETL sürecinde beklenmedik hata: DB connection lost")
-    mock_redis.delete.assert_not_called()   # ← hala bu kontrole ihtiyaç yok, ancak kalabilir
+    # Hata log'u doğru mesajla çağrıldı mı?
+    mock_log.error.assert_called_once_with(
+        "ETL sürecinde beklenmedik hata: DB connection lost"
+    )
+
+    # Hata durumunda cache temizleme ÇALIŞMAMALI
+    mock_redis.delete.assert_not_called()
+
 
 # pytest tests/test_etl.py -v

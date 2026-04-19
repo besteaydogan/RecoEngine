@@ -21,6 +21,7 @@ from main import app
 def client():
     with TestClient(app) as c:
         yield c
+# bu kod bize testlerin gerçek bir sunucu çalıştırmadan API'ye istek atmasını sağlar
 
 # 2. FIXTURE - Seed Data ------------------------------------------------
 # sample veri ekler, testler çalışır(setup), sonra temizler(teardown)
@@ -40,7 +41,7 @@ def seed_data(client):
     assert r1.status_code == 201, f"Seed data hatası: {r1.text}"
     assert r2.status_code == 201, f"Seed data hatası: {r2.text}"
 
-    yield 
+    yield # setup ve teardown ayırdı
 
     # teardown
     # silinir çünkü gerçek db'yi kirletmesin
@@ -137,7 +138,7 @@ def test_history_get_latency(client):
 
 # verisi olan kullanıcının geçmişini kontrol et
 def test_get_history_success(client, seed_data):
-    user_id = "test-historu-user"
+    user_id = "test-history-user"
     client.delete(f"/api/history/{user_id}")
 
     client.post("/api/history", json={"user_id": user_id, "product_id": "product-1"})
@@ -145,7 +146,7 @@ def test_get_history_success(client, seed_data):
 
     response = client.get(f"/api/history/{user_id}")
     assert response.status_code == 200
-    assert response.json()["total"] >= 1 # seed_data ile eklediğimiz en az 1 kayıt var?????
+    assert response.json()["total"] >= 1 # en az 1 kayıt olmalı
 
 # pagination testi - limit=1 dediğimizde sadece 1 kayıt gelmeli.
 def test_get_history_pagination(client, seed_data):
@@ -250,7 +251,7 @@ def test_recommendations_integrity(client, seed_data):
 
     # objelerin içinde sadece product_id'lerin benzersiz olduğunu kontrol edelim
     product_ids = [rec["product_id"] for rec in recs]
-    assert len(product_ids) == len(set(product_ids))
+    assert len(product_ids) == len(set(product_ids)) # api aynı ürünü birden fazla önermemeli
 
 # --- Security ---
 
@@ -266,7 +267,7 @@ def test_security_inputs(client, malicious_input):
 # yanlış HTTP method kullanıldığında 405 Method Not Allowed dönmeli
 def test_wrong_method(client):
     # GET olan yere POST atarsak 405 Method Not Allowed
-    assert client.post("/api/recommendations/u").status_code == 405
+    assert client.post("/api/recommendations/u").status_code == 405 #  endpoint’i sadece GET metodunu kabul eder.
 
 # olmayan endpoint'e istek atıldığında 404 Not Found dönmeli
 def test_nonexistent_endpoint(client):
