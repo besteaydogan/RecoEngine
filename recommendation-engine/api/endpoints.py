@@ -76,22 +76,25 @@ async def get_recommendations(
 ):
     # Adım 1: Kullanıcının en çok görüntülediği 3 kategoriyi bul
     user_categories = await crud.get_user_top_categories(db, user_id, limit=3)
+    
     recommendations_list = []
-    existing_ids = set()  # Aynı ürünü birden fazla kez eklememek için kontrol seti
+    existing_ids = set()
 
+    # Adım 2: Kişiselleştirilmiş önerileri topla (en fazla 10)
     if user_categories:
-        # Adım 2: Bu kategorilerdeki en çok satan ürünleri al (10 adet)
-        category_recs = await crud.get_recommendations_by_categories(db, user_categories, limit=10)
+        category_recs = await crud.get_recommendations_by_categories(
+            db, user_categories, limit=10
+        )
         for product_id, category_id in category_recs:
             if product_id not in existing_ids:
                 recommendations_list.append({
                     "product_id": product_id,
                     "category_id": category_id,
-                    "personalized": True   # Kişiselleştirilmiş öneri işareti
+                    "personalized": True
                 })
                 existing_ids.add(product_id)
 
-    # Adım 3: Eğer kişiselleştirilmiş öneri sayısı 5'ten azsa, genel en çok satanlarla tamamla (fallback)
+    # Adım 3: Eksikleri genel en çok satanlarla tamamla (sadece < 5 ise tetiklenir)
     if len(recommendations_list) < 5:
         general_recs = await crud.get_general_bestsellers(db, limit=10)
         for product_id, category_id in general_recs:
@@ -99,18 +102,30 @@ async def get_recommendations(
                 recommendations_list.append({
                     "product_id": product_id,
                     "category_id": category_id,
-                    "personalized": False  # Genel öneri (kişiselleştirilmemiş)
+                    "personalized": False
                 })
                 existing_ids.add(product_id)
+            # Hem kişisel hem genel toplamda 10 ürünü geçme
             if len(recommendations_list) >= 10:
                 break
 
-    # En fazla 10 öneri döndür
+    # Adım 4: Gereksinim kontrolü — minimum 5 ürün yoksa boş liste dön
+    if len(recommendations_list) < 5:
+        return RecommendationResponse(
+            user_id=user_id,
+            recommendations=[],
+            type="empty"  # ya da gereksinime göre "non-personalized" bile denebilir
+        )
+
+    # Adım 5: Yanıt tipini belirle (listenin çoğunluğu kişisel mi?)
+    # Eğer en az bir kişiselleştirilmiş öğe varsa "personalized", yoksa "non-personalized"
+    response_type = "personalized" if any(item["personalized"] for item in recommendations_list) else "non-personalized"
+
     return RecommendationResponse(
         user_id=user_id,
         recommendations=recommendations_list[:10],
+        type=response_type
     )
-
 
 # -------------------- KULLANICI GEÇMİŞİ --------------------
 
