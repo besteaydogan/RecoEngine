@@ -1,13 +1,13 @@
 # producer.py
-import json
+import json # JSON verilerini (string <-> dict) dönüştürmek için
 import os
 
-from config import settings
+from config import settings # Uygulama ayarları (Kafka adresi vb.) config.py'den gelir
 from logger_config import get_logger 
 
-import time
-from datetime import datetime
-from kafka import KafkaProducer
+import time # Mesajlar arasında beklemek için (time.sleep)
+from datetime import datetime # Güncel zaman damgası eklemek için
+from kafka import KafkaProducer # kütüphane
 
 log = get_logger(__name__)
 
@@ -69,7 +69,7 @@ def start_producer():
         print(f">>> [HATA] Döngü sırasında hata: {e}")
         log.error(f"Mesaj gönderilirken hata oluştu: {e}", exc_info=True)
     finally:
-        # Kalan tüm mesajların gönderilmesini bekle
+        # Buffer'da kalan tüm mesajların gönderilmesini bekle - bazı mesajların kaybolmasını engellemek için
         producer.flush()
         # Producer'ı kapat (kaynakları serbest bırak)
         producer.close()
