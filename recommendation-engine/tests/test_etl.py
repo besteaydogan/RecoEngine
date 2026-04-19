@@ -1,7 +1,7 @@
 # tests/test_etl.py
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent)) # test dosyası çalıştırıldığında projenin ana dizinini Python modül arama yoluna eklemek
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch, ANY
@@ -17,7 +17,7 @@ async def async_iter(items):
     """Verilen listeyi async generator olarak yield eder."""
     for item in items:
         yield item
-
+# normal bir listeyi (async generator) çevirir
 
 # ─── TEST 1: Başarılı ETL akışı ─────────────────────────────────────────────────
 @pytest.mark.asyncio
