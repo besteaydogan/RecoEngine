@@ -6,7 +6,7 @@ import asyncio
 import json
 from datetime import datetime
 from aiokafka import AIOKafkaConsumer
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession # Veritabanı asenkron oturum tipi (bu dosyada doğrudan kullanılmasa da tip belirtmek için)
 from database import AsyncSessionLocal, async_engine
 from config import settings
 from logger_config import get_logger
@@ -37,10 +37,10 @@ async def consume_messages():
             # AIOKafka ile asenkron kafka dinleyicisi
             consumer = AIOKafkaConsumer(
                 "product-views",
-                bootstrap_servers=settings.kafka_bootstrap_servers,
-                auto_offset_reset="earliest",        
-                value_deserializer=lambda m: json.loads(m.decode("utf-8")),
-                group_id="recommendation-engine-group",
+                bootstrap_servers=settings.kafka_bootstrap_servers, # kafka adresi
+                auto_offset_reset="earliest", # daha önce işlenmemiş mesajları da al       
+                value_deserializer=lambda m: json.loads(m.decode("utf-8")), # byte -> dict
+                group_id="recommendation-engine-group", # offset yönetimi için grup adı
             )
             await consumer.start()
             log.info("Kafka Consumer başlatıldı. 'product-views' topic'ini dinliyor...")
@@ -48,7 +48,7 @@ async def consume_messages():
         
             # Tek bir session, toplu commit için kullanılacak
             async with AsyncSessionLocal() as session:
-                batch_size = 0
+                batch_size = 0 # Kaç mesajın biriktiğini tutar
                 async for message in consumer:
                     event = message.value
                     user_id = event.get("userid")
