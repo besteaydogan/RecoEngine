@@ -26,28 +26,17 @@ class Base(DeclarativeBase):
 
 class Product(Base):
     __tablename__ = "products"
-
-    # DB'de gerçek sütun adı "productid" (alt çizgisiz)
-    # Python'da product_id olarak kullanıyoruz → Column("db_adı", Tip)
-    product_id  = Column("productid", String, primary_key=True)
-
-    # DB'de gerçek sütun adı "category" (id yok, sadece category)
-    # Python'da category_id olarak kullanıyoruz
-    category_id = Column("category", String, nullable=True)
+    product_id  = Column(String, primary_key=True)
+    category_id = Column(String, nullable=True)  
 
 
 class UserView(Base):
     __tablename__ = "user_views"
-
     id         = Column(Integer, primary_key=True, autoincrement=True)
-    # user_id: sık sorgulanan sütun, index=True ile O(log n) arama hızı
     user_id    = Column(String(100), nullable=False, index=True)
-    # ForeignKey: DB'deki gerçek tablo.sütun adıyla yazılır → "products.productid"
-    product_id = Column(String, ForeignKey("products.productid"), nullable=False)
+    product_id = Column(String, nullable=False)  # ForeignKey KALDIRILDI
     view_date  = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-
-    # relationship: UserView.product erişiminde SQLAlchemy otomatik JOIN yapar
-    product = relationship("Product")
+    # relationship da kaldır (FK olmadan çalışmaz)
 
 
 class BestSellerByCategory(Base):

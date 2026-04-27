@@ -53,13 +53,13 @@ CATEGORY_BESTSELLERS_QUERY = """
 WITH
 sales_per_category AS (
     SELECT
-        p.category                     AS category_id,
-        p.productid                    AS product_id,
+        p.category_id                  AS category_id,
+        p.product_id                   AS product_id,     -- productid → product_id
         COUNT(DISTINCT o.user_id)      AS distinct_buyers
     FROM order_items oi
     JOIN orders   o ON oi.order_id   = o.order_id
-    JOIN products p ON oi.product_id = p.productid
-    GROUP BY p.category, p.productid
+    JOIN products p ON oi.product_id = p.product_id      -- productid → product_id
+    GROUP BY p.category_id, p.product_id                 -- productid → product_id
 ),
 ranked_in_category AS (
     SELECT
@@ -85,7 +85,6 @@ ON CONFLICT (category_id, product_id) DO UPDATE
         calculated_at  = EXCLUDED.calculated_at;
 """
 
-
 async def run_etl() -> None:
     start = datetime.now()
     log.info("ETL başlatıldı")
@@ -96,11 +95,16 @@ async def run_etl() -> None:
 
         async with async_engine.begin() as conn:
             log.info("Tablo şemaları kontrol ediliyor...")
-            # run_sync: async engine içinde senkron metadata işlemi çalıştırmak için gerekli
-            await conn.run_sync(Base.metadata.create_all)
-            # Bu satır, SQLAlchemy ORM ile tanımlanan tüm tabloları (modellerdeki __tablename__'leri) 
-            # veritabanında oluşturur. run_sync ile asenkron bağlantı (conn) üzerinden senkron olan 
-            # create_all fonksiyonu çalıştırılır; tablolar varsa hiçbir şey yapılmaz, yoksa otomatik oluşturulur.
+            
+            tables_to_create = [
+                table for name, table in Base.metadata.tables.items()
+                if name != "products"
+            ]
+            await conn.run_sync(
+                Base.metadata.create_all,
+                tables=tables_to_create,
+                checkfirst=True
+            )
 
             log.info("[1/2] Genel en çok satanlar hesaplanıyor...")
             await conn.execute(text(GENERAL_BESTSELLERS_QUERY))
