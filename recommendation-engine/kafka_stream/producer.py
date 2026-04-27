@@ -1,13 +1,13 @@
 # producer.py
-import json # JSON verilerini (string <-> dict) dönüştürmek için
+import json 
 import os
 
-from config import settings # Uygulama ayarları (Kafka adresi vb.) config.py'den gelir
+from config import settings 
 from logger_config import get_logger 
 
-import time # Mesajlar arasında beklemek için (time.sleep)
-from datetime import datetime # Güncel zaman damgası eklemek için
-from kafka import KafkaProducer # kütüphane
+import time 
+from datetime import datetime 
+from kafka import KafkaProducer 
 
 log = get_logger(__name__)
 
@@ -21,8 +21,6 @@ def start_producer():
     
     try:
         # KafkaProducer nesnesi oluştur
-        # bootstrap_servers: Kafka broker adresi (config'den alınır)
-        # value_serializer: Python dict'ini JSON string'e çevirip UTF-8 encode eder
         producer = KafkaProducer(
             bootstrap_servers=settings.kafka_bootstrap_servers,
             value_serializer=lambda v: json.dumps(v).encode("utf-8"),
@@ -30,36 +28,28 @@ def start_producer():
         log.info("Kafka Producer başlatıldı.")
     except Exception as e:
         log.error(f"Kafka Producer başlatılırken hata: {e}")
-        return   # Producer oluşmazsa fonksiyondan çık
+        return   
     
     topic_name = "product-views"
 
     try:
-        # Bu script'in bulunduğu dizinin mutlak yolunu al
         BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-        # JSON dosyasının tam yolunu oluştur (producer.py ile aynı dizinde olmalı)
         json_path = os.path.join(BASE_DIR, "product-views.json")
 
         print(f">>> [DEBUG] Aranan dosya yolu: {json_path}")
 
-        # Dosyayı aç ve satır satır oku (her satır bir JSON nesnesi içerir)
         with open(json_path, "r") as file:
             for line in file:
-                # Satırdaki JSON string'ini Python dict'ine dönüştür
                 event_data = json.loads(line)
-                # Her mesaja güncel zaman damgası ekle (ISO formatında)
                 event_data['timestamp'] = datetime.now().isoformat()
 
-                # Mesajı Kafka topic'ine gönder
                 producer.send(topic_name, value=event_data)
 
-                # Debug için kullanıcı ve ürün bilgilerini al
                 user = event_data.get('userid')
                 product = event_data.get('properties', {}).get('productid')
 
                 log.debug(f"Mesaj gönderildi: Kullanıcı {user} -> Ürün {product}")
 
-                # Her mesaj arasında 1 saniye bekle (yoğunluk yaratmamak için)
                 time.sleep(1)
 
     except FileNotFoundError as e:
@@ -79,6 +69,6 @@ if __name__ == "__main__":
     # Script doğrudan çalıştırıldığında producer'ı başlat
     start_producer()
 
-    # Çalıştırma komutları (örnek):
+    # Çalıştırma komutları:
     #   python -m kafka_stream.producer
     #   python -m kafka_stream.consumer

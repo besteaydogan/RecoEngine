@@ -1,10 +1,5 @@
 # models.py
-# Dış dünyaya hangi formatta cevap vereceğimizi burada belirliyoruz.
 # Bu dosya tamamen HTTP katmanına aittir — veritabanıyla ilgisi yok.
-
-# istemciye hangi alanları içeren bir JSON döneceğini (HistoryResponse, ProductResponse gibi modellerle response şeması) tanımlayarak,
-# CRUD katmanından gelen ham veri ile HTTP katmanı arasında bir veri doğrulama ve biçimlendirme köprüsü görevi görür.
-
 from pydantic import BaseModel, Field
 from typing import List, Optional
 from datetime import datetime
@@ -14,11 +9,11 @@ from datetime import datetime
 class RecommendationItem(BaseModel):
     product_id: str
     category_id: Optional[str] = None
-    personalized: bool = False  # Bu ürün kullanıcının geçmişine göre mi önerildi?
+    personalized: bool = False  
 
 class RecommendationResponse(BaseModel):
     user_id: str
-    recommendations: List[RecommendationItem]   # ["prod_1", "prod_2", ...]
+    recommendations: List[RecommendationItem]   
     type: str 
 
 
@@ -26,7 +21,7 @@ class RecommendationResponse(BaseModel):
 
 class ViewEvent(BaseModel):
     """POST /history — gelen istek gövdesi"""
-    user_id: str    = Field(..., min_length=1, max_length=100) # boş veri gönderilmesi engellenir
+    user_id: str    = Field(..., min_length=1, max_length=100) 
     product_id: str = Field(..., min_length=1, max_length=100)
     view_date: Optional[datetime] = Field(
         default=None,
@@ -46,7 +41,7 @@ class ViewRecord(BaseModel):
 class HistoryResponse(BaseModel):
     """GET /history/{user_id} cevabı — sayfalandırma bilgisiyle birlikte"""
     user_id: str
-    total: int          # toplam kayıt sayısı (pagination için)
+    total: int          
     records: List[ViewRecord]
 
 

@@ -1,11 +1,6 @@
 # crud.py
 # Tüm veritabanı okuma/yazma işlemleri burada toplanır.
 # Endpoint'ler HTTP yönetir; crud.py veritabanını yönetir.
-#
-# Her fonksiyon:
-#   - db: AsyncSession alır (FastAPI Depends() tarafından enjekte edilir)
-#   - SQLAlchemy ORM nesnesi veya None döner
-#   - HTTP hataları (HTTPException) VERMEZ — bu endpoint'in sorumluluğu
 
 from datetime import datetime
 from typing import Optional

@@ -2,16 +2,11 @@
 # Tüm HTTP endpoint'leri burada tanımlanır.
 # İş mantığı crud.py'de; HTTP yönetimi (path, status code, hata) burada.
 
-# FastAPI'nin temel araçları: router, HTTPException, Query, Path, Dependency Injection (Depends)
 from fastapi import APIRouter, HTTPException, Query, Path, Depends
-# Asenkron veritabanı oturumu tipi (SQLAlchemy)
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# Veritabanı oturumu bağımlılığını sağlayan fonksiyon (get_async_session)
 from database import get_async_session
-# Tüm veritabanı işlemlerini içeren CRUD fonksiyonları
 from api import crud
-# Pydantic modelleri (request/response doğrulama ve serileştirme)
 from api.models import (
     RecommendationItem,
     RecommendationResponse,
@@ -23,10 +18,9 @@ from api.models import (
     BestSellerItem,
     BestSellersResponse,
 )
-# Redis önbellek yardımcıları (get_cache, set_cache)
 from cache import get_cache, set_cache
 
-# Tüm endpoint'ler bu router'a eklenir, sonra main.py'de FastAPI'ye tanıtılır
+# Tüm endpoint'ler bu router'a eklenir.
 router = APIRouter()
 
 
@@ -35,15 +29,11 @@ router = APIRouter()
 # GET /api/products - Tüm ürünleri sayfalayarak listele
 @router.get("/products", response_model=list[ProductResponse])
 async def list_products(
-    # Sayfalama parametreleri: limit (1-100 arası, varsayılan 20), offset (0 ve üstü)
     limit: int = Query(default=20, ge=1, le=100, description="Dönecek maksimum ürün sayısı"),
     offset: int = Query(default=0, ge=0, description="Atlanacak ürün sayısı"),
-    # Dependency Injection ile otomatik olarak yeni bir async session alınır
     db: AsyncSession = Depends(get_async_session)
 ):
-    # crud fonksiyonu limit/offset ile veritabanından ürünleri çeker
     products = await crud.get_all_products(db, limit=limit, offset=offset)
-    # Her bir Product ORM nesnesini ProductResponse modeline dönüştür
     return [
         ProductResponse(product_id=p.product_id, category_id=p.category_id)
         for p in products
@@ -52,12 +42,10 @@ async def list_products(
 # GET /api/products/{product_id} - Tek bir ürünü ID ile getir
 @router.get("/products/{product_id}", response_model=ProductResponse)
 async def get_product(
-    # Path parametresi: min_length ve max_length ile doğrulama
     product_id: str = Path(..., min_length=1, max_length=100),
     db: AsyncSession = Depends(get_async_session),
 ):
     product = await crud.get_product_by_id(db, product_id)
-    # Eğer ürün yoksa HTTP 404 hatası fırlat
     if not product:
         raise HTTPException(status_code=404, detail=f"Ürün bulunamadı: {product_id}")
     return ProductResponse(
@@ -114,11 +102,10 @@ async def get_recommendations(
         return RecommendationResponse(
             user_id=user_id,
             recommendations=[],
-            type="empty"  # ya da gereksinime göre "non-personalized" bile denebilir
+            type="empty"  
         )
 
     # Adım 5: Yanıt tipini belirle (listenin çoğunluğu kişisel mi?)
-    # Eğer en az bir kişiselleştirilmiş öğe varsa "personalized", yoksa "non-personalized"
     response_type = "personalized" if any(item["personalized"] for item in recommendations_list) else "non-personalized"
 
     return RecommendationResponse(
@@ -222,14 +209,12 @@ async def delete_single_view(
 # GET /api/bestsellers?category_id=... - Kategori bazlı veya genel en çok satanlar
 @router.get("/bestsellers", response_model=BestSellersResponse)
 async def get_bestsellers(
-    # Query parametresi, opsiyonel (None olabilir)
     category_id: str = Query(
         default=None,
         description="Dolu: o kategorinin en çok satanları. Boş: genel liste.",
     ),
     db: AsyncSession = Depends(get_async_session),
 ):
-    # Önbellek anahtarı: "bestsellers:all" veya "bestsellers:electronics" gibi
     cache_key = f"bestsellers:{category_id}" if category_id else "bestsellers:all"
 
     # Önce Redis'ten kontrol et

@@ -1,12 +1,4 @@
 # batch/etl.py
-# orders tablosunda tarih kolonu (order_date vb.) BULUNMUYOR.
-# Bu nedenle ETL tüm sipariş verisiyle çalışır, 30 günlük filtre uygulanmaz.
-#
-# ÖNEMLİ NOT — mvchub/postgres:13 imajındaki products tablosu sütun adları:
-#   - "productid"  (ORM'de product_id)
-#   - "category"   (ORM'de category_id)
-# Raw SQL sorgularında bu gerçek DB sütun adları kullanılmalıdır.
-
 from datetime import datetime
 from sqlalchemy import text
 from database import async_engine
@@ -16,12 +8,6 @@ from cache import get_redis_client
 
 log = get_logger(__name__)
 
-# Genel en çok satanlar — tarih filtresi YOK
-# orders ve order_items tabloları da docker imajından geliyor:
-#   orders.order_id     → "orderid"  olabilir, ama mevcut kod çalışıyordu
-#   order_items.product_id → "productid" olabilir
-# NOT: orders/order_items sütun adları test sırasında hata vermedi,
-# yani o tablolardaki adlar zaten uyumlu. Sadece products tablosu sorunluydu.
 GENERAL_BESTSELLERS_QUERY = """
 WITH
 sales_per_product AS (
@@ -46,9 +32,6 @@ ON CONFLICT (product_id) DO UPDATE
         calculated_at  = EXCLUDED.calculated_at;
 """
 
-# Kategori bazlı en çok satanlar — her kategoride ilk 10, tarih filtresi YOK
-# DÜZELTME: p.category_id → p.category  (DB'deki gerçek sütun adı)
-#           p.product_id  → p.productid  (DB'deki gerçek sütun adı)
 CATEGORY_BESTSELLERS_QUERY = """
 WITH
 sales_per_category AS (

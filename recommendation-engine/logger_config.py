@@ -1,20 +1,12 @@
 # logger_config.py - Uygulama genelinde loglama altyapısını yöneten modül.
-# Bu modül, QueueListener tabanlı asenkron loglama sağlar.
-# Log mesajları önce bir kuyruğa konur, ardından arka planda bir thread tarafından
-# dosyaya ve konsola yazılır. Bu sayede uygulama performansı artar.
-
-import logging                     # Python'un yerleşik loglama kütüphanesi
-import queue                       # Kuyruk yapısı için (thread-safe)
+import logging                    
+import queue                       
 from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
-# QueueHandler: log mesajlarını kuyruğa koyar
-# QueueListener: kuyruktan alıp dosya/konsola yazar
-# RotatingFileHandler: dosya boyutu dolunca otomatik yedekler
-import os                          # Dizin oluşturmak için
+import os                          
 
 # Global değişkenler: listener thread'i ve log kuyruğu
-_listener = None   # Arka planda çalışan QueueListener nesnesi (başlangıçta yok)
-_log_queue = None  # Log mesajlarının bekleyeceği kuyruk (başlangıçta yok)
-
+_listener = None   
+_log_queue = None  
 def init_logging():
     """
     Loglama sistemini başlatır.
@@ -23,43 +15,38 @@ def init_logging():
     - Listener thread'ini başlatır.
     Bu fonksiyon uygulama başlangıcında (lifespan) bir kez çağrılmalıdır.
     """
-    global _listener, _log_queue   # Fonksiyon içinde global değişkenleri değiştireceğiz
+    global _listener, _log_queue  
+    os.makedirs("logs", exist_ok=True)   
 
-    # Log dosyalarının tutulacağı dizini oluştur (varsa hata verme)
-    os.makedirs("logs", exist_ok=True)   # "logs" klasörü yoksa oluştur, varsa sessiz geç
+    _log_queue = queue.Queue(-1)         
 
-    # Sınırsız boyutta thread-safe kuyruk oluştur (-1 = sınırsız)
-    _log_queue = queue.Queue(-1)         # Kuyruğa sınırsız sayıda mesaj konabilir
-
-    # Log mesajlarının biçimlendiricisi (zaman, seviye, logger adı, mesaj)
     formatter = logging.Formatter(
-        "%(asctime)s [%(levelname)s] %(name)s: %(message)s",   # Örn: 2025-04-19 12:00:00 [INFO] main: Uygulama başladı
-        datefmt="%Y-%m-%d %H:%M:%S"      # Tarih-saat formatı: yıl-ay-gün saat:dakika:saniye
-    )
+        "%(asctime)s [%(levelname)s] %(name)s: %(message)s",   
+        datefmt="%Y-%m-%d %H:%M:%S"    
+    )  
 
     # Dosyaya yazacak handler: logs/app.log, 5 MB'ta döner, 5 yedek tutar, UTF-8 kodlamalı
     file_handler = RotatingFileHandler(
-        "logs/app.log",                    # Dosya adı
-        maxBytes=5 * 1024 * 1024,   # 5 megabayt (5*1024*1024 byte)
-        backupCount=5,              # 5 adet yedek (app.log.1, app.log.2, ...)
-        encoding="utf-8"            # Türkçe karakterler düzgün görünsün
+        "logs/app.log",                    
+        maxBytes=5 * 1024 * 1024,  
+        backupCount=5,              
+        encoding="utf-8"            
     )
-    file_handler.setFormatter(formatter)          # Bu handler yukarıdaki formatı kullansın
-    file_handler.setLevel(logging.INFO)   # Dosyaya sadece INFO ve üstü yazılır (DEBUG yazılmaz)
+    file_handler.setFormatter(formatter)          
+    file_handler.setLevel(logging.INFO)   
 
-    # Konsola (stdout) yazacak handler
-    console_handler = logging.StreamHandler()     # Terminale yazdıran handler
-    console_handler.setFormatter(formatter)       # Aynı formatı kullan
-    console_handler.setLevel(logging.DEBUG)  # Konsola DEBUG ve üstü yazılır (en detaylı)
+    console_handler = logging.StreamHandler()    
+    console_handler.setFormatter(formatter)       
+    console_handler.setLevel(logging.DEBUG)  
 
     # QueueListener: kuyruktan mesajları alıp handler'lara dağıtan arka plan thread'i
     _listener = QueueListener(
-        _log_queue,                  # Hangi kuyruktan okuyacak
-        file_handler,                # Dosyaya yazan handler
-        console_handler,             # Konsola yazan handler
-        respect_handler_level=True   # Her handler kendi seviyesine göre filtre uygulasın
+        _log_queue,                 
+        file_handler,               
+        console_handler,             
+        respect_handler_level=True  
     )
-    _listener.start()                # Arka plan thread'ini başlat, mesajları işlemeye başlasın
+    _listener.start()                
 
 def close_logging():
     """
@@ -68,9 +55,9 @@ def close_logging():
     - Uygulama kapanırken (lifespan) çağrılmalıdır.
     """
     global _listener
-    if _listener:                    # Eğer listener varsa
-        _listener.stop()             # Listener'ı durdur, kuyruktaki kalan mesajları işle
-        _listener = None             # Artık listener yok
+    if _listener:                   
+        _listener.stop()             
+        _listener = None            
 
 def get_logger(name: str) -> logging.Logger:
     """
@@ -79,19 +66,17 @@ def get_logger(name: str) -> logging.Logger:
     Eğer init_logging() çağrılmamışsa, otomatik olarak başlatır (lazy initialization).
     """
     global _log_queue
-    # Eğer log sistemi henüz başlatılmamışsa, başlat (geliştirme ortamında kolaylık)
-    if _log_queue is None:           # Kuyruk yoksa log sistemi hiç başlamamış demek
-        init_logging()               # O zaman başlat (otomatik)
+    if _log_queue is None:           
+        init_logging()               
 
-    logger = logging.getLogger(name) # Python'un logger'ını al veya oluştur
+    logger = logging.getLogger(name) 
 
     # Daha önce handler eklenmişse tekrar ekleme (çift loglamayı önle)
-    if not logger.handlers:          # Eğer bu logger'a daha önce hiç handler eklenmemişse
-        # QueueHandler: log mesajını hemen kuyruğa koyar (bloklamaz)
-        queue_handler = QueueHandler(_log_queue)   # Kuyruğa mesaj gönderen handler
-        logger.addHandler(queue_handler)           # Logger'a bu handler'ı ekle
+    if not logger.handlers:         
+        queue_handler = QueueHandler(_log_queue)   
+        logger.addHandler(queue_handler)           
         # Propagate False: root logger'a iletilmesin (çift log yazılmasın)
-        logger.propagate = False     # Bu logger'daki mesajlar üst loglayıcılara gitmesin
-        logger.setLevel(logging.DEBUG)   # Logger tüm seviyeleri kabul etsin (filtre handler'larda)
+        logger.propagate = False     
+        logger.setLevel(logging.DEBUG)   
 
-    return logger                    # Hazır logger'ı döndür
+    return logger                 
