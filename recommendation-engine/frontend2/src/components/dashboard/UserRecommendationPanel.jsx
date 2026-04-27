@@ -1,89 +1,81 @@
+// src/components/dashboard/UserRecommendationPanel.jsx
+// Smart component: TanStack Query hook'larından veri çeker.
+// State yönetimi (loading, error) hook'lara devredilmiştir.
+
 import React, { useState } from 'react';
 import ProductCard from '../shared/ProductCard';
-// Mock dataları tamamen sildik!
+import { SkeletonGrid } from '../shared/SkeletonCard';
+import { useUserHistory, useRecommendations, useDeleteSingleView } from '../../hooks/useRecoQueries';
+import useAppStore from '../../store/useAppStore';
 
-const UserRecommendationPanel = () => {
-  const [isLoading, setIsLoading] = useState(false);
-  const [userId, setUserId] = useState('user-123');
-  
-  // İki ayrı state tutuyoruz: Biri geçmiş, biri tavsiyeler için (Başlangıçta boşlar)
-  const [history, setHistory] = useState([]); 
-  const [recommendations, setRecommendations] = useState([]);
+function EmptyState({ message }) {
+  return (
+    <div className="text-center py-12 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-slate-400 text-sm">
+      {message}
+    </div>
+  );
+}
 
-  const handleShow = async () => {
-    if (!userId.trim()) return; // ID boşsa istek atma
-    
-    setIsLoading(true);
-    const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+function ErrorState({ message }) {
+  return (
+    <div className="text-center py-8 bg-red-50 rounded-xl border border-dashed border-red-200 text-red-500 text-sm font-medium">
+      ⚠ {message}
+    </div>
+  );
+}
 
+export default function UserRecommendationPanel() {
+  const [inputValue, setInputValue] = useState('user-123');
+  const { searchedUserId, setSearchedUserId, addToast } = useAppStore();
+
+  // TanStack Query hook'ları — sadece searchedUserId doluysa çalışır
+  const historyQuery = useUserHistory(searchedUserId);
+  const recoQuery = useRecommendations(searchedUserId);
+  const deleteMutation = useDeleteSingleView(searchedUserId);
+
+  const handleSearch = () => {
+    const trimmed = inputValue.trim();
+    if (!trimmed) return;
+    setSearchedUserId(trimmed);
+  };
+
+  const handleDelete = async (productId) => {
     try {
-      // PROMISE.ALL: İki isteği aynı anda atıp bekliyoruz
-      const [historyRes, recoRes] = await Promise.all([
-        fetch(`${baseUrl}/api/history/${userId}`),
-        fetch(`${baseUrl}/api/recommendations/${userId}`)
-      ]);
-
-      // GEÇMİŞ VERİSİ
-      if (historyRes.ok) {
-        const historyData = await historyRes.json();
-        console.log("Geçmiş:", historyData); // F12'den yapıyı inceleyebilirsin
-        
-        setHistory(historyData.records || []); 
-      } else {
-        setHistory([]);
-      }
-
-      // TAVSİYE VERİSİ
-      if (recoRes.ok) {
-        const recoData = await recoRes.json();
-        console.log("Tavsiyeler:", recoData);
-        // Backend'in dönüş yapısına göre .recommendations veya direkt kendisini al
-        setRecommendations(recoData.recommendations || recoData || []);
-      } else {
-        setRecommendations([]);
-      }
-
-    } catch (error) {
-      console.error("Kullanıcı verileri çekilirken hata:", error);
-      setHistory([]);
-      setRecommendations([]);
-    } finally {
-      setIsLoading(false);
+      await deleteMutation.mutateAsync(productId);
+      addToast({ type: 'success', message: 'Ürün geçmişten silindi.' });
+    } catch {
+      addToast({ type: 'error', message: 'Silme işlemi başarısız.' });
     }
   };
 
-  const handleDelete = (id) => {
-    // product_id veya id'ye göre silme işlemi
-    setHistory(prev => prev.filter(item => (item.product_id || item.id) !== id));
-  };
+  const isLoading = historyQuery.isFetching || recoQuery.isFetching;
 
   return (
     <div className="bg-white rounded-xl shadow-sm border border-slate-100 p-8">
-      
-      {/* Arama ve ID Girişi */}
+      {/* Başlık ve Arama */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-10">
         <div>
           <h3 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <span className="material-symbols-outlined text-[#7bb89f]">person</span> 
+            <span className="material-symbols-outlined text-[#7bb89f]">person</span>
             Kullanıcı Analiz Paneli
           </h3>
-          <p className="text-xs text-slate-500 mt-1">Gezinti geçmişi ve tavsiyeler.</p>
+          <p className="text-xs text-slate-500 mt-1">Gezinti geçmişi ve kişisel tavsiyeler.</p>
         </div>
 
         <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-xl border border-slate-200 min-w-[320px]">
-          <input 
-            type="text" 
-            placeholder="User ID (Örn: user-1)" 
-            value={userId}
-            onChange={(e) => setUserId(e.target.value)}
-            // Enter tuşuyla da aramayı tetikleyelim
-            onKeyDown={(e) => e.key === 'Enter' && handleShow()}
-            className="flex-1 bg-transparent border-none focus:ring-0 text-slate-900 font-bold px-3 outline-none"
+          <input
+            type="text"
+            placeholder="User ID (Örn: user-1)"
+            value={inputValue}
+            onChange={(e) => setInputValue(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+            className="flex-1 bg-transparent border-none focus:ring-0 text-slate-900 font-bold px-3 outline-none text-sm"
           />
-          <button 
-            onClick={handleShow}
+          <button
+            onClick={handleSearch}
             disabled={isLoading}
-            className="bg-[#7bb89f] px-6 py-2 rounded-lg font-bold text-white hover:bg-[#68a089] transition-all active:scale-95 disabled:opacity-50"
+            className="bg-[#7bb89f] px-6 py-2 rounded-lg font-bold text-white text-sm
+              hover:bg-[#68a089] transition-all active:scale-95 disabled:opacity-50"
           >
             {isLoading ? 'Yükleniyor...' : 'Göster'}
           </button>
@@ -94,50 +86,59 @@ const UserRecommendationPanel = () => {
         {/* Gezinti Geçmişi */}
         <section>
           <h4 className="font-bold text-slate-800 uppercase tracking-widest text-[10px] mb-6 border-b pb-2 flex justify-between">
-            Gezinti Geçmişi 
-            <span className="text-slate-400">ID: {userId}</span>
+            Gezinti Geçmişi
+            {searchedUserId && <span className="text-slate-400 normal-case font-normal">ID: {searchedUserId}</span>}
           </h4>
-          
-          {history.length > 0 ? (
+
+          {!searchedUserId ? (
+            <EmptyState message="Kullanıcı ID girin ve 'Göster' butonuna tıklayın." />
+          ) : historyQuery.isLoading ? (
+            <SkeletonGrid count={5} />
+          ) : historyQuery.isError ? (
+            <ErrorState message={historyQuery.error?.message || 'Geçmiş yüklenemedi.'} />
+          ) : historyQuery.data?.records?.length > 0 ? (
             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
-              {history.map((item, index) => (
-                <ProductCard 
-                  key={`history-${item.product_id}-${index}`}
-                  product={item} 
-                  isHistory={true} 
-                  onDelete={() => handleDelete(item.product_id || item.id)} 
+              {historyQuery.data.records.map((item, idx) => (
+                <ProductCard
+                  key={`history-${item.product_id}-${idx}`}
+                  product={item}
+                  isHistory
+                  onDelete={handleDelete}
                 />
               ))}
             </div>
           ) : (
-            <div className="text-center py-12 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-slate-400 text-sm">
-              Bu kullanıcıya ait geçmiş verisi bulunamadı.
-            </div>
+            <EmptyState message="Bu kullanıcıya ait geçmiş bulunamadı." />
           )}
         </section>
 
-        {/* Tavsiyeler */}
+        {/* Kişisel Tavsiyeler */}
         <section>
-          <h4 className="font-bold text-slate-800 uppercase tracking-widest text-[10px] mb-6 border-b pb-2">Size Özel Tavsiyeler</h4>
-          {recommendations.length > 0 ? (
+          <h4 className="font-bold text-slate-800 uppercase tracking-widest text-[10px] mb-6 border-b pb-2">
+            Size Özel Tavsiyeler
+          </h4>
+
+          {!searchedUserId ? (
+            <EmptyState message="Kullanıcı ID girin ve 'Göster' butonuna tıklayın." />
+          ) : recoQuery.isLoading ? (
+            <SkeletonGrid count={5} />
+          ) : recoQuery.isError ? (
+            <ErrorState message={recoQuery.error?.message || 'Tavsiyeler yüklenemedi.'} />
+          ) : recoQuery.data?.length > 0 ? (
             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
-              {recommendations.map((item, index) => (
-                <ProductCard 
-                  key={`reco-${item.product_id}-${index}`}
-                  product={item} 
-                  isHistory={false} 
+              {recoQuery.data.map((item, idx) => (
+                <ProductCard
+                  key={`reco-${item.product_id}-${idx}`}
+                  product={item}
+                  isHistory={false}
                 />
               ))}
             </div>
           ) : (
-            <div className="text-center py-12 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-slate-400 text-sm">
-              Tavsiye edilecek ürün bulunamadı.
-            </div>
+            <EmptyState message="Tavsiye edilecek ürün bulunamadı." />
           )}
         </section>
       </div>
     </div>
   );
-};
-
-export default UserRecommendationPanel;
+}
