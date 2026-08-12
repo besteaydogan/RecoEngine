@@ -5,11 +5,24 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchRecommendations,
+  fetchActiveUsers,
   fetchHistory,
   deleteSingleView,
   deleteHistory,
   fetchBestSellers,
 } from '../api/recoApi';
+
+export function useActiveUsers() {
+  return useQuery({
+    queryKey: ['active-users'],
+    queryFn: fetchActiveUsers,
+    refetchInterval: 2000,
+    select: (data) => ({
+      total: data?.total ?? 0,
+      users: data?.users ?? [],
+    }),
+  });
+}
 
 // ── Best Sellers ──────────────────────────────────────────────────────────────
 export function useBestSellers(categoryId = null) {

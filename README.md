@@ -1,508 +1,243 @@
-## RecoPlorer — Kuruluş & Çalıştırma Kılavuzu
-
-Gerçek zamanlı kişiselleştirilmiş ürün öneri motoru. Kafka stream'leri, PostgreSQL, Redis cache ve React frontend ile yapılmış.
+# RecoEngine
 
-* * *
-
-### 🚀 Hızlı Başlangıç
+RecoEngine; ürün görüntüleme event'lerini Kafka üzerinden işleyen, kullanıcı geçmişini PostgreSQL'de saklayan ve kişiselleştirilmiş öneriler ile en çok satan ürünleri FastAPI üzerinden sunan event-driven bir öneri sistemi çalışmasıdır.
 
-#### Gereksinimler
+Backend; Python, FastAPI, SQLAlchemy Async, PostgreSQL, Apache Kafka, Redis ve zamanlanmış ETL kullanır. Arayüz React, Vite, Zustand ve TanStack Query ile geliştirilmiştir. Tüm servisler Docker Compose ile birlikte çalıştırılabilir.
 
--   **Docker & Docker Compose** (tüm hizmetler otomatik)
--   **Python 3.11+** (lokal geliştirme için)
--   **Node.js 18+** (frontend için)
+Bu proje bir portföy ve uçtan uca sistem demonstrasyonudur; formal bir performans benchmark'ı veya production-ready ürün olarak sunulmaz.
 
-* * *
+## Mimari
 
-### 📋 BACKEND KURULUMU
+```text
+React / Vite
+     ↓ HTTP
+FastAPI ← cache-aside → Redis
+     ↓
+SQLAlchemy Async
+     ↓
+PostgreSQL
 
-#### 1\. Ortam Hazırlama
+Simulator / Producer
+     ↓ product-views
+Kafka
+     ↓
+Consumer
+     ↓
+PostgreSQL user_views
 
-bash
+Scheduler
+     ↓
+ETL
+     ↓
+PostgreSQL bestseller tabloları
+     ↓ cache invalidation
+Redis
+```
 
-    # Proje klasörüne gir
-    cd recommendation-engine
-    
-    # Python sanal ortamı oluştur (lokal geliştirme)
-    python3 -m venv venv
-    
-    # Sanal ortamı etkinleştir
-    # Linux/Mac:
-    source venv/bin/activate
-    # Windows:
-    venv\Scripts\activate
-    
-    # Bağımlılıkları yükle
-    pip install -r requirements.txt
+Ürün görüntüleme event'leri Kafka consumer tarafından `user_views` tablosuna yazılır. API; kullanıcı geçmişini, akışta görülen kullanıcıları, kişiselleştirilmiş önerileri ve ETL ile hesaplanan bestseller verilerini sunar. React arayüzü bu verileri görselleştirir.
 
-#### 2\. Docker ile Altyapı Başlat
+## Hızlı Başlangıç
 
-bash
+### Gereksinimler
 
-    # Tüm servisleri başlat (Kafka, PostgreSQL, Redis, Consumer vb.)
-    docker-compose up -d
-    
-    # Kontrol et (tüm servisler "healthy" olmalı)
-    docker-compose ps
-    
-    # Logları takip et (opsiyonel)
-    docker-compose logs -f api
+- Docker ve Docker Compose
+- Lokal geliştirme için Python 3.11+
+- Frontend'i Docker dışında çalıştırmak için Node.js 20+
 
-**Erişim Noktaları:**
+Repository'yi klonlayıp kök dizine geçin:
 
--   API: `http://localhost:8000`
--   API Docs (Swagger): `http://localhost:8000/docs`
--   PostgreSQL: `localhost:5432` (user: `postgres`, pass: `postgres`)
--   Redis: `localhost:6379`
--   Kafka: `localhost:9092`
+```bash
+git clone https://github.com/besteaydogan/RecoEngine.git
+cd RecoEngine
+```
 
-#### 3\. Veritabanı Başlangıç Verisi (İsteğe Bağlı)
+Normal stack'i başlatın:
 
-bash
+```bash
+docker compose up -d --build
+docker compose ps
+```
 
-    # Docker'daki PostgreSQL'e bağlan
-    docker exec -it postgres psql -U postgres -d data-db
-    
-    # SQL schema otomatik oluşturulur, ancak örnek ürün verileri eklemek için:
-    INSERT INTO products (product_id, category_id) VALUES 
-      ('product-1', 'electronics'),
-      ('product-2', 'books'),
-      ('product-3', 'clothing');
-    
-    # Kontrol
-    SELECT * FROM products;
-    \q
-
-#### 4\. Backend'i Lokal Çalıştır (Docker Yerine)
-
-bash
-
-    # .env dosyasını kontrol et (Docker compose ortamına göre ayarlanmış olmalı)
-    cat .env
-    
-    # Terminal 1: API
-    uvicorn main:app --reload --host 0.0.0.0 --port 8000
-    
-    # Terminal 2: Kafka Consumer
-    python -m consumer
-    
-    # Terminal 3: ETL Scheduler
-    python scheduler.py
-    
-    # Terminal 4: Kafka Producer (test verileri için)
-    python producer.py
-
-* * *
-
-### 🎨 FRONTEND KURULUMU
-
-#### 1\. Bağımlılıkları Yükle
-
-bash
-
-    cd frontend2
-    
-    # Node bağımlılıkları
-    npm install
-
-#### 2\. Ortam Değişkenleri (.env.local)
-
-bash
-
-    # frontend2/.env.local oluştur
-    VITE_API_URL=http://localhost:8000
-
-#### 3\. Geliştirme Sunucusu Çalıştır
-
-bash
-
-    npm run dev
-    
-    # Tarayıcıda aç: http://localhost:5173
-
-#### 4\. Production İçin Build
-
-bash
-
-    npm run build
-    
-    # Çıktı: dist/ klasöründe
-    npm run preview  # Canlı ön-izleme
-
-* * *
-
-### 🔧 YAPILANDIRILMIŞ HİZMETLER
-
-| Servis | Port | Durum | Kullanım |
-| --- | --- | --- | --- |
-| **API (FastAPI)** | 8000 | Backend | HTTP endpoint'leri |
-| **Frontend (Vite)** | 5173 | Frontend | React arayüzü |
-| **PostgreSQL** | 5432 | Database | Veri depolama |
-| **Redis** | 6379 | Cache | Bestseller cache |
-| **Kafka** | 9092 | Message Broker | Ürün görüntüleme akışı |
-| **Consumer** | — | Background | Kafka mesajlarını işle |
-| **ETL/Scheduler** | — | Background | En çok satanlar hesapla |
-
-* * *
-
-### 📊 BACKEND MIMARISI (KISACİK)
-
-    ┌─────────────────────────────────────────────────┐
-    │             FastAPI REST API                    │
-    │  GET /recommendations/{user_id}                 │
-    │  GET /history/{user_id}                         │
-    │  POST /history  |  DELETE /history/...          │
-    │  GET /bestsellers                               │
-    └──────────────────────┬──────────────────────────┘
-                           │ Depends(AsyncSession)
-    ┌──────────────────────▼──────────────────────────┐
-    │          crud.py (Repository Layer)             │
-    │  • get_user_history()                           │
-    │  • get_recommendations_by_categories()          │
-    │  • get_bestsellers()                            │
-    └──────────────────────┬──────────────────────────┘
-                           │ ORM Queries
-    ┌──────────────────────▼──────────────────────────┐
-    │     SQLAlchemy ORM (orm_models.py)              │
-    │  • Product  |  • UserView                       │
-    │  • BestSellerGeneral  |  • BestSellerByCategory │
-    └──────────────────────┬──────────────────────────┘
-                           │
-            ┌──────────────┼──────────────┐
-            ▼              ▼              ▼
-        PostgreSQL      Redis          Kafka
-        (Veri)        (Cache)      (Stream)
-
-#### Katman Sorumlulukları
-
--   **endpoints.py**: HTTP yönetimi (path, status code, validation)
--   **crud.py**: Veritabanı mantığı (SELECT, INSERT, DELETE)
--   **orm\_models.py**: Tablo tanımları (ORM sınıfları)
--   **cache.py**: Redis get/set işlemleri
--   **consumer.py**: Kafka mesajlarını DB'ye yaz
--   **etl.py**: En çok satanlar hesapla (batch)
--   **scheduler.py**: ETL'i zamanla (cron/interval)
-
-* * *
-
-### 🎯 FRONTEND MIMARISI (KISACİK)
-
-    App.jsx (Ana state yönetimi)
-    ├── HeroComponent
-    │   └── MenuComponent (Navigasyon)
-    │
-    ├── UserRecommendationPanel
-    │   └── ProductCard (Grid)  ← Geçmiş + Öneriler
-    │
-    ├── BestSellerTable
-    │   └── pgAdmin görünüm     ← Global bestsellers
-    │
-    └── APITesterPanel
-        └── Endpoint dokümantasyonu
-
-#### Veri Akışı
-
-javascript
-
-    // 1. Kullanıcı "Göster" tuşuna basar
-    const handleShow = async () => {
-      // 2. İki API çağrısı paralel (Promise.all)
-      const [historyRes, recoRes] = await Promise.all([
-        fetch(`${baseUrl}/api/history/${userId}`),
-        fetch(`${baseUrl}/api/recommendations/${userId}`)
-      ]);
-      
-      // 3. Durumu güncelle → re-render
-      setHistory(historyData.records);
-      setRecommendations(recoData.recommendations);
-    };
-
-* * *
-
-### 🧪 TESTLERİ ÇALIŞTUR
-
-bash
-
-    # Unit testleri (modeller)
-    pytest test_unit_models.py -v
-    
-    # Integration testleri (API)
-    pytest test_api.py -v
-    
-    # Kafka integration testi
-    pytest test_kafka_integration.py -v
-    
-    # ETL testleri
-    pytest test_etl.py -v
-    
-    # Tüm testleri çalıştır (coverage ile)
-    pytest --cov=. --cov-report=html -v
-    # HTML raporu: htmlcov/index.html
-
-* * *
-
-### 🐛 SIK SORUNLAR
-
-#### "ConnectionRefusedError: PostgreSQL 5432"
-
-bash
-
-    # PostgreSQL container'ı hazır mı?
-    docker-compose ps postgres
-    
-    # Restart et
-    docker-compose restart postgres
-    docker-compose logs postgres
-
-#### "Kafka Connection Error"
-
-bash
-
-    # Kafka healthcheck çalışıyor mu?
-    docker-compose logs kafka | grep -i health
-    
-    # Zookeeper'ı kontrol et
-    docker-compose restart zookeeper kafka
-    sleep 10
-    docker-compose logs kafka
-
-#### Frontend API'ye bağlanamıyor
-
-bash
-
-    # .env.local dosyasını kontrol et
-    cat frontend2/.env.local
-    
-    # Doğru URL mi?
-    VITE_API_URL=http://localhost:8000
-    
-    # Tarayıcı konsoluna bak (F12 → Network)
-    # CORS hatası varsa, main.py'deki allow_origins kontrol et
-
-#### "Address already in use" (port çakışması)
-
-bash
-
-    # Port 8000'i kullanan prosesi bul
-    lsof -i :8000
-    
-    # Prosesi öldür (PID değiş)
-    kill -9 <PID>
-    
-    # Veya Docker port'unu değiştir
-    docker-compose.yml:
-      api:
-        ports:
-          - "8001:8000"  # Host:Container
-
-* * *
-
-### 📝 TEMEL İŞ AKIŞI
-
-#### 1️⃣ Ürün Görüntülendiğinde (Real-time)
-
-    Kafka Producer → product-views.json okuyor
-        ↓ (her 1 saniye)
-    Kafka Topic: product-views
-        ↓ (consumer async okur)
-    PostgreSQL: user_views tablosu
-        ↓ (endpoint)
-    Frontend: görüntüleme geçmişine eklenir
-
-#### 2️⃣ Öneriler Hesaplanırken (Batch)
-
-    Scheduler (her gece 02:00 veya 10 saniye test modunda)
-        ↓
-    etl.py: orders + order_items JOIN
-        ↓
-    PostgreSQL: best_sellers_general & best_sellers_by_category
-        ↓
-    Redis: cache'i temizle (invalidation)
-        ↓
-    Sonraki API çağrısında taze veri
-
-#### 3️⃣ Kullanıcı Öneri İstediğinde (API)
-
-    GET /api/recommendations/{user_id}
-        ↓
-    1. Kullanıcının en çok görüntülediği 3 kategori bul
-    2. O kategorilerin best-seller'larını al
-    3. < 5 ürün varsa genel best-seller'lar ekle
-    4. Yanıt döndür (10 ürün max)
-
-* * *
-
-### 🔐 GÜVENLİK & KONTROL
-
-#### .env Dosyası (Gizli Tut)
-
-bash
-
-    # .env — bu dosyayı Git'e commit etme!
-    DB_HOST=
-    DB_NAME=
-    DB_USER=
-    DB_PASS=
-    
-    # .gitignore içine ekle
-    echo ".env" >> .gitignore
-    echo "venv/" >> .gitignore
-    echo "node_modules/" >> .gitignore
-
-#### CORS (Frontend-Backend İletişimi)
-
-python
-
-    # main.py
-    CORS ayarı:
-    cors_origins = ["http://localhost:3000", "http://localhost:5173"]
-    
-    # Production'da şunu değiştir:
-    cors_origins = ["https://yourdomain.com"]
-
-* * *
-
-### 📦 DEPLOYMENT (Production)
-
-#### Docker Kapsayıcıları Olarak Push Et
-
-bash
-
-    # Build images
-    docker-compose build
-    
-    # Docker Hub'a push (kullanıcı adı değiş)
-    docker tag api:latest yourusername/recoplorer-api:latest
-    docker push yourusername/recoplorer-api:latest
-
-#### AWS/Azure/Heroku'da Çalıştır
-
-bash
-
-    # docker-compose.yml'deki image'leri güncelledikten sonra
-    docker-compose -f docker-compose.prod.yml up -d
-
-* * *
-
-### 📚 DOSYA YAPISI
-
-    recoplorer/
-    ├── backend/
-    │   ├── main.py              # FastAPI entry point
-    │   ├── config.py            # Ayarlar & ortam değişkenleri
-    │   ├── database.py          # SQLAlchemy async engine
-    │   ├── cache.py             # Redis operations
-    │   ├── logger_config.py     # Loglama setup
-    │   │
-    │   ├── api/
-    │   │   ├── endpoints.py     # HTTP routes
-    │   │   ├── crud.py          # DB operations
-    │   │   ├── models.py        # Pydantic schemas
-    │   │   └── orm_models.py    # SQLAlchemy ORM
-    │   │
-    │   ├── batch/
-    │   │   ├── etl.py           # Batch ETL
-    │   │   └── scheduler.py     # APScheduler config
-    │   │
-    │   ├── kafka_stream/
-    │   │   ├── producer.py      # Kafka producer
-    │   │   └── consumer.py      # Kafka consumer
-    │   │
-    │   ├── tests/
-    │   │   ├── test_api.py
-    │   │   ├── test_etl.py
-    │   │   ├── test_unit_models.py
-    │   │   └── test_kafka_integration.py
-    │   │
-    │   ├── requirements.txt
-    │   ├── .env
-    │   └── Dockerfile
-    │
-    ├── frontend2/
-    │   ├── src/
-    │   │   ├── App.jsx
-    │   │   ├── main.jsx
-    │   │   ├── index.css
-    │   │   ├── components/
-    │   │   │   ├── layout/
-    │   │   │   ├── dashboard/
-    │   │   │   ├── shared/
-    │   │   │   └── pages/
-    │   │   └── assets/
-    │   ├── package.json
-    │   ├── vite.config.js
-    │   ├── .env.local
-    │   └── Dockerfile
-    │
-    ├── docker-compose.yml
-    ├── Dockerfile
-    └── README.md
-
-* * *
-
-### 🚦 Adım Adım Çalışma Sırası
-
-bash
-
-    # 1. Backend Docker setup
-    docker-compose up -d
-    
-    # 2. Backend bağımlılıkları (lokal test için)
-    source venv/bin/activate
-    pip install -r requirements.txt
-    
-    # 3. API kontrolü
-    curl http://localhost:8000/docs
-    
-    # 4. Frontend setup
-    cd frontend2
-    npm install
-    npm run dev
-    
-    # 5. Tarayıcı
-    # Backend: http://localhost:8000/docs
-    # Frontend: http://localhost:5173
-
-* * *
-
-### 📞 Hızlı Referans Komutlar
-
-bash
-
-    # Logları canlı takip et
-    docker-compose logs -f api
-    
-    # Container'a gir
-    docker exec -it api bash
-    
-    # PostgreSQL CLI
-    docker exec -it postgres psql -U postgres -d data-db
-    
-    # Redis CLI
-    docker exec -it redis redis-cli
-    
-    # Servisleri durdur
-    docker-compose down
-    
-    # Tüm veriyi sil (fresh start)
-    docker-compose down -v
-    docker-compose up -d
-
-* * *
-
-### ✅ Kontrol Listesi
-
--   [ ]  Docker kurulu (`docker --version`)
--   [ ]  Python 3.11+ kurulu (`python3 --version`)
--   [ ]  Node.js 18+ kurulu (`node --version`)
--   [ ]  Git klonu yapıldı
--   [ ]  `docker-compose up -d` başarıyla çalıştı
--   [ ]  `curl http://localhost:8000/docs` 200 döndü
--   [ ]  PostgreSQL container'ı healthy (`docker-compose ps`)
--   [ ]  Frontend `npm run dev` çalıştırıldı
--   [ ]  Tarayıcı `http://localhost:5173` açıldı
--   [ ]  Test edildiler (`pytest` veya manuel)
-
-* * *
-
-**Hazırsan, `docker-compose up -d` çalıştır ve başla! 🚀**
+Faydalı log komutları:
+
+```bash
+docker compose logs -f api
+docker compose logs -f consumer
+docker compose logs -f etl
+```
+
+Uygulama adresleri:
+
+```text
+Frontend: http://localhost:5173
+API:      http://localhost:8000
+Swagger:  http://localhost:8000/docs
+```
+
+Normal başlangıçtaki `producer` servisi tek bir demo event'i gönderip kapanır. Bu nedenle `docker compose ps -a` çıktısında `producer` için `Exited (0)` görülmesi normaldir.
+
+## Kafka Event Simulation
+
+`product-views.json` simülasyon veri seti 100.000 ürün görüntüleme event'i ve 500 kullanıcı içerir. Simulator dosyayı satır satır okuyarak şu akışı çalıştırır:
+
+```text
+Simulator → Kafka → Consumer → PostgreSQL → FastAPI → React frontend
+```
+
+Simulator normal uygulama başlangıcına bağlı değildir; Docker Compose içindeki `simulation` profiliyle isteğe bağlı çalışır. Normal stack başladıktan sonra:
+
+```bash
+docker compose --profile simulation up -d --build --force-recreate simulator
+docker compose logs -f simulator
+```
+
+Varsayılan `0.01` saniyelik event aralığı, verilerin arayüzde kademeli görünmesini sağlar. Dosyanın tamamının yayınlanması yaklaşık 17 dakika sürer; bu süre sistem throughput ölçümü değil, öncelikle simulator pacing ayarının sonucudur.
+
+Frontend, PostgreSQL'e ulaşmış kullanıcıları yaklaşık iki saniyede bir `/api/users` üzerinden yeniler. Event'leri işlenen kullanıcılar **Akıştaki kullanıcılar** alanında seçilebilir hale gelir. Tam veri seti işlendiğinde 500 kullanıcının tamamı zamanla görünmelidir.
+
+Simulator uçtan uca event akışını doğrulamak ve sistemi etkileşimli göstermek içindir; formal bir yük veya performans testi değildir.
+
+### Hızlı Simülasyon
+
+PowerShell:
+
+```powershell
+$env:PRODUCT_VIEW_INTERVAL_SECONDS="0"
+$env:PRODUCT_VIEW_MAX_EVENTS="0"
+$env:PRODUCT_VIEW_LOOP="false"
+
+docker compose --profile simulation up -d --force-recreate simulator
+```
+
+| Değişken | Açıklama |
+| --- | --- |
+| `PRODUCT_VIEW_INTERVAL_SECONDS` | Event'ler arasındaki bekleme süresi. |
+| `PRODUCT_VIEW_MAX_EVENTS` | Yayınlanacak en fazla event sayısı; `0` tüm dosya demektir. |
+| `PRODUCT_VIEW_LOOP` | Dosya bitince yeniden başlayıp başlamayacağı; `false` tek çalıştırmadır. |
+
+Simulator sonlu bir job'dır. Dosyayı tamamladıktan sonra `Exited (0)` durumuna geçmesi başarı anlamına gelir. API, Kafka, PostgreSQL, Redis, consumer, ETL ve frontend daemon servisleri çalışmaya devam eder. `PRODUCT_VIEW_LOOP=true` aynı event'leri yeniden yayınlayarak veritabanında tekrar kayıtlar oluşturur.
+
+### Simülasyonu Gözlemleme
+
+1. Normal Docker stack'ini başlatın.
+2. `simulation` profiliyle simulator'ı başlatın.
+3. `docker compose logs -f simulator` ile ilerlemeyi izleyin.
+4. [http://localhost:5173](http://localhost:5173) adresini açın.
+5. **Akıştaki kullanıcılar** listesinde kullanıcıların görünmesini bekleyin.
+6. Bir kullanıcı seçerek gerçek ürün geçmişini ve önerilerini inceleyin.
+
+Kullanıcılar ancak event'leri consumer tarafından PostgreSQL'e kaydedildikten sonra seçilebilir olur.
+
+## Docker Servisleri
+
+| Servis | Amaç |
+| --- | --- |
+| `frontend2` | React/Vite arayüzü |
+| `api` | FastAPI REST API |
+| `postgres` | Kalıcı ilişkisel veri deposu |
+| `redis` | Bestseller response cache'i |
+| `zookeeper` | Kafka koordinasyonu |
+| `kafka` | Product-view event broker'ı |
+| `consumer` | Kafka event'lerini PostgreSQL'e kaydeder |
+| `producer` | Normal başlangıçta tek demo event'i yayınlar |
+| `etl` | Bestseller hesaplamalarını zamanlar ve çalıştırır |
+| `simulator` | İsteğe bağlı JSON event simülasyonu |
+
+PostgreSQL ve Redis verileri sırasıyla `postgres_data` ve `redis_data` adlı Docker volume'larında saklanır. Mevcut scheduler başlangıçta ETL'yi bir kez çalıştırır, ardından Compose ortamında her 10 saniyede bir tekrarlar.
+
+## API
+
+| Metot | Endpoint | Amaç |
+| --- | --- | --- |
+| `GET` | `/` | Basit API sağlık kontrolü |
+| `GET` | `/api/products` | Ürünleri sayfalı listeler |
+| `GET` | `/api/products/{product_id}` | Tek ürünü getirir |
+| `GET` | `/api/users` | Geçmişi bulunan aktif kullanıcıları listeler |
+| `GET` | `/api/history/{user_id}` | Kullanıcı geçmişini getirir |
+| `POST` | `/api/history` | Ürün görüntüleme kaydı ekler |
+| `DELETE` | `/api/history/{user_id}` | Kullanıcının tüm geçmişini siler |
+| `DELETE` | `/api/history/{user_id}/{product_id}` | Kullanıcıdan belirli ürün kayıtlarını siler |
+| `GET` | `/api/recommendations/{user_id}` | Kişisel veya genel fallback önerileri döndürür |
+| `GET` | `/api/bestsellers` | Genel bestseller listesini döndürür |
+| `GET` | `/api/bestsellers?category_id=...` | Kategori bazlı bestseller listesini döndürür |
+
+Parametreler, response şemaları ve canlı denemeler için [Swagger UI](http://localhost:8000/docs) kullanılabilir.
+
+## Test ve Doğrulama
+
+Backend bağımlılıklarını lokal ortamda kurduktan ve PostgreSQL, Kafka ile Redis bağlantılarını lokal adreslere yapılandırdıktan sonra:
+
+```bash
+python -m pip install -r requirements.txt
+python -m pytest -q
+```
+
+Aynı testleri çalışan Docker ortamında yürütmek için:
+
+```bash
+docker compose exec -T api python -m pytest -q
+```
+
+Docker ortamı ek bağlantı ayarı gerektirmediği için önerilen doğrulama yoludur. Güncel doğrulanmış sonuç: **39 Python testi geçti**.
+
+Frontend:
+
+```bash
+cd frontend2
+npm install
+npm run lint
+npm run build
+cd ..
+```
+
+Compose doğrulaması:
+
+```bash
+docker compose config --quiet
+docker compose --profile simulation config --quiet
+docker compose build
+docker compose up -d
+docker compose ps
+```
+
+Mevcut testler; Pydantic modellerini, API başarı/hata ve doğrulama yollarını, PostgreSQL persistence işlemlerini, Kafka → consumer → PostgreSQL happy path'ini, scheduler oluşturma/yaşam döngüsünü ve ETL başarı/hata ile cache invalidation davranışını kapsar. Frontend lint/build ve kullanıcı seçimiyle tarayıcıdaki uçtan uca event görünümü de manuel olarak doğrulanmıştır.
+
+## Önemli Teknik Kararlar
+
+- **Kafka consumer:** Otomatik offset commit kapalıdır. Geçerli event önce PostgreSQL'e commit edilir, ardından Kafka offset'i commit edilir. Geçersiz JSON mesajları loglanıp atlanır.
+- **PostgreSQL:** Uygulama verisi named Docker volume üzerinde tutulur.
+- **Redis:** Bestseller endpoint'i bir saat TTL ile cache-aside kullanır; başarılı ETL sonrasında bestseller cache anahtarları temizlenir.
+- **Simulator:** Normal başlangıcın toplu event üretimine bağlı olmaması için ayrı `simulation` profilindedir ve varsayılan olarak dosyayı bir kez işler.
+
+## Bilinen Sınırlamalar / Sonraki İyileştirmeler
+
+- Python dependency sürümleri `requirements.txt` içinde henüz sabitlenmemiş ve lock dosyası kullanılmıyor.
+- Kafka event'lerinde idempotency anahtarı veya event key bulunmuyor; redelivery aynı görüntülemenin birden fazla kez kaydedilmesine neden olabilir.
+- ETL hataları loglanıyor ancak scheduler'a yeniden iletilmiyor; job durum takibi geliştirilebilir.
+- Artık ilk 10'a girmeyen eski ürünler bestseller tablolarından açıkça temizlenmediği için stale satırlar kalabilir.
+- Proje, başlangıç ürün/sipariş verilerini sağlayan `mvchub/postgres:13` imajına bağlıdır.
+- FastAPI/TestClient ve Kafka dependency'lerinden gelen deprecation uyarıları test çıktısında devam etmektedir.
+
+## Proje Yapısı
+
+```text
+RecoEngine/
+├── api/                 # FastAPI rotaları, CRUD ve modeller
+├── batch/               # Bestseller ETL
+├── frontend2/           # React/Vite uygulaması
+├── kafka_stream/        # Producer, simulator ve consumer
+├── tests/               # Python testleri
+├── .dockerignore
+├── .gitignore
+├── cache.py             # Redis cache entegrasyonu
+├── config.py            # Uygulama ayarları
+├── database.py          # Async SQLAlchemy kurulumu
+├── docker-compose.yml   # Full-stack orkestrasyon
+├── Dockerfile           # Python servis imajı
+├── logger_config.py     # Uygulama loglama ayarları
+├── main.py              # FastAPI giriş noktası
+├── product-views.json   # Simülasyon veri seti
+├── requirements.txt
+├── scheduler.py         # ETL zamanlama
+└── README.md
+```

@@ -33,7 +33,7 @@ const ENDPOINTS = [
     id: 4, method: 'POST', color: 'bg-emerald-500',
     path: '/api/history',
     desc: 'Add Product View',
-    strategy: 'Kullanıcının ürün tıklamasını kaydeder. ForeignKey ihlali varsa 422 döner.',
+    strategy: 'Kullanıcının ürün tıklamasını kaydeder. Ürün bulunamazsa 404 döner.',
     inputs: 'user_id, product_id (body JSON)',
     response: { id: 42, user_id: 'user-123', product_id: 'PR-9942', view_date: '2026-04-27T10:00:00', category_id: 'electronics' },
   },
@@ -55,7 +55,15 @@ const ENDPOINTS = [
   },
   {
     id: 7, method: 'GET', color: 'bg-blue-600',
-    path: '/api/health',
+    path: '/api/users',
+    desc: 'List Active Users',
+    strategy: 'Kafka veya API üzerinden veritabanına ulaşmış kullanıcıları son aktiviteye göre listeler.',
+    inputs: 'limit? (query param, max: 1000)',
+    response: { total: 500, users: [{ user_id: 'user-9', view_count: 42, last_view_date: '2026-08-12T10:00:00' }] },
+  },
+  {
+    id: 8, method: 'GET', color: 'bg-blue-600',
+    path: '/',
     desc: 'Health Check',
     strategy: 'Root endpoint sistem sağlık durumunu raporlar.',
     inputs: 'None',
@@ -79,7 +87,7 @@ export default function APITesterPanel() {
           </p>
         </div>
         <span className="text-[10px] bg-slate-100 px-3 py-1 rounded-lg font-black text-slate-400">
-          V1.0.4-STABLE
+          V1.1.0-STABLE
         </span>
       </div>
 
@@ -145,7 +153,7 @@ export default function APITesterPanel() {
           <span className="flex items-center gap-1.5">
             <span className="w-2 h-2 bg-[#7bb89f] rounded-full animate-pulse"></span> System Online
           </span>
-          <span>7 Endpoints</span>
+          <span>8 Endpoints</span>
         </div>
       </div>
     </div>

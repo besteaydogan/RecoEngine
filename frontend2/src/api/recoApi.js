@@ -18,6 +18,9 @@ export const fetchRecommendations = (userId) =>
   fetch(`${API_BASE_URL}/api/recommendations/${userId}`).then(handleResponse);
 
 // ── Browsing History ──────────────────────────────────────────────────────────
+export const fetchActiveUsers = () =>
+  fetch(`${API_BASE_URL}/api/users?limit=1000`).then(handleResponse);
+
 export const fetchHistory = (userId, limit = 20, offset = 0) =>
   fetch(`${API_BASE_URL}/api/history/${userId}?limit=${limit}&offset=${offset}`).then(handleResponse);
 

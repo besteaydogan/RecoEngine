@@ -13,6 +13,8 @@ from api.models import (
     ViewEvent,
     ViewRecord,
     HistoryResponse,
+    UserSummary,
+    UsersResponse,
     DeleteResponse,
     ProductResponse,
     BestSellerItem,
@@ -116,6 +118,24 @@ async def get_recommendations(
 
 # -------------------- KULLANICI GEÇMİŞİ --------------------
 
+@router.get("/users", response_model=UsersResponse)
+async def list_active_users(
+    limit: int = Query(default=500, ge=1, le=1000),
+    db: AsyncSession = Depends(get_async_session),
+):
+    total, users = await crud.get_active_users(db, limit=limit)
+    return UsersResponse(
+        total=total,
+        users=[
+            UserSummary(
+                user_id=row.user_id,
+                view_count=row.view_count,
+                last_view_date=row.last_view_date,
+            )
+            for row in users
+        ],
+    )
+
 # GET /api/history/{user_id} - Kullanıcının görüntüleme geçmişini sayfalı olarak getir
 @router.get("/history/{user_id}", response_model=HistoryResponse)
 async def get_history(
@@ -147,12 +167,15 @@ async def add_view(
     db: AsyncSession = Depends(get_async_session),
 ):
     # Görüntüleme kaydını ekle
-    new_view = await crud.add_view_event(
-        db,
-        user_id=event.user_id,
-        product_id=event.product_id,
-        view_date=event.view_date,
-    )
+    try:
+        new_view = await crud.add_view_event(
+            db,
+            user_id=event.user_id,
+            product_id=event.product_id,
+            view_date=event.view_date,
+        )
+    except crud.ProductNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     
     # Ürün bilgisini al (kategori ID'si için)
     product = await crud.get_product_by_id(db, event.product_id)

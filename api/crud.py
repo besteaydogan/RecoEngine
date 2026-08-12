@@ -35,6 +35,24 @@ async def get_product_by_id(db: AsyncSession, product_id: str) -> Product | None
 
 # -------------------- KULLANICI GEÇMİŞİ --------------------
 
+async def get_active_users(db: AsyncSession, limit: int = 500) -> tuple[int, list]:
+    total_result = await db.execute(
+        select(func.count(func.distinct(UserView.user_id)))
+    )
+    total = total_result.scalar_one()
+
+    users_result = await db.execute(
+        select(
+            UserView.user_id,
+            func.count(UserView.id).label("view_count"),
+            func.max(UserView.view_date).label("last_view_date"),
+        )
+        .group_by(UserView.user_id)
+        .order_by(func.max(UserView.view_date).desc(), UserView.user_id)
+        .limit(limit)
+    )
+    return total, users_result.all()
+
 # Mini not: Kullanıcının görüntüleme geçmişini sayfalar, toplam kayıt sayısıyla birlikte dict listesi döner.
 async def get_user_history(
     db: AsyncSession,
@@ -74,6 +92,9 @@ async def add_view_event(
     product_id: str,
     view_date: Optional[datetime] = None,
 ) -> UserView:
+    if await get_product_by_id(db, product_id) is None:
+        raise ProductNotFoundError(f"Ürün '{product_id}' bulunamadı.")
+
     new_view = UserView(
         user_id=user_id,
         product_id=product_id,

@@ -32,8 +32,8 @@ def client():
 @pytest.fixture(scope="module")
 def seed_data(client):
     # setup
-    r1 = client.post("/api/history", json={"user_id": "test-user-fixture", "product_id": "product-001"})
-    r2 = client.post("/api/history", json={"user_id": "test-user-fixture", "product_id": "product-002"})
+    r1 = client.post("/api/history", json={"user_id": "test-user-fixture", "product_id": "product-1"})
+    r2 = client.post("/api/history", json={"user_id": "test-user-fixture", "product_id": "product-2"})
     
     time.sleep(0.1) # veritabanına yazılması için kısa bir süre bekleyelim
 
@@ -57,7 +57,7 @@ def temp_user(client):
     client.delete(f"/api/history/{user_id}")
     
     # ekle
-    res = client.post("/api/history", json={"user_id": user_id, "product_id": "product-temp"})
+    res = client.post("/api/history", json={"user_id": user_id, "product_id": "product-1"})
     assert res.status_code == 201, "Fixture: Veri eklenemedi!"
     
     time.sleep(1.5) # veritabanına yazılması için kısa bir süre bekleyelim
@@ -136,6 +136,17 @@ def test_history_get_latency(client):
 
 # --- History GET ---
 
+def test_get_active_users(client, seed_data):
+    response = client.get("/api/users")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] >= 1
+    assert any(user["user_id"] == "test-user-fixture" for user in data["users"])
+
+def test_get_active_users_invalid_limit(client):
+    assert client.get("/api/users?limit=0").status_code == 422
+    assert client.get("/api/users?limit=1001").status_code == 422
+
 # verisi olan kullanıcının geçmişini kontrol et
 def test_get_history_success(client, seed_data):
     user_id = "test-history-user"
@@ -175,7 +186,7 @@ def test_get_history_invalid_params(client):
 # create testi
 # yeni veri ekle ve 201 Created al
 def test_post_history_success(client):
-    payload = {"user_id": "test-post-user", "product_id": "product-post-test"}
+    payload = {"user_id": "test-post-user", "product_id": "product-1"}
     response = client.post("/api/history", json=payload)
     
     # 500 Hatası alırsak sebebini görelim
@@ -213,13 +224,13 @@ def test_delete_single_view_success(client):
     client.delete(f"/api/history/{user_id}") # önceki testten kalmış olabilir, temizleyelim
 
     # kaydet
-    res = client.post(f"/api/history", json={"user_id": "del-u", "product_id": "del-p"})
+    res = client.post(f"/api/history", json={"user_id": "del-u", "product_id": "product-1"})
     assert res.status_code == 201, "Veri eklenmedi!"
 
     time.sleep(1.2)
 
     # sil
-    response = client.delete(f"/api/history/{user_id}/del-p")
+    response = client.delete(f"/api/history/{user_id}/product-1")
     assert response.status_code == 200
 
 # --- Bestsellers ---

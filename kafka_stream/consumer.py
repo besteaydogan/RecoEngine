@@ -1,11 +1,12 @@
 # consumer.py
 # Kafka'dan 'product-views' topic'ini dinleyen asenkron consumer.
-# Gelen mesajları ORM kullanarak veritabanına yazar (toplu commit ile performans artırılır).
+# Gelen mesajları ORM kullanarak veritabanına yazar.
 
 import asyncio
 import json
 from datetime import datetime
 from aiokafka import AIOKafkaConsumer
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession # Veritabanı asenkron oturum tipi (bu dosyada doğrudan kullanılmasa da tip belirtmek için)
 from database import AsyncSessionLocal, async_engine
 from config import settings
@@ -18,6 +19,7 @@ log = get_logger(__name__)
 async def setup_database():
     """Tabloları kontrol eder, yoksa oluşturur (ORM bazlı)."""
     async with async_engine.begin() as conn:
+        await conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('recoengine-schema'))"))
         # run_sync ile senkron metadata.create_all asenkron ortamda çalıştırılır
         await conn.run_sync(Base.metadata.create_all)
         log.info("Veritabanı tabloları kontrol edildi/hazır.")
@@ -28,7 +30,7 @@ async def consume_messages():
     Kafka consumer ana döngüsü.
     - Tabloları hazırlar.
     - Her mesajı ORM ile UserView olarak ekler.
-    - Her 50 mesajda bir toplu commit yapar (batch commit).
+    - Veritabanı kaydından sonra Kafka offset'ini commit eder.
     """
     await setup_database()
 
@@ -39,18 +41,22 @@ async def consume_messages():
                 "product-views",
                 bootstrap_servers=settings.kafka_bootstrap_servers, # kafka adresi
                 auto_offset_reset="earliest", # daha önce işlenmemiş mesajları da al       
-                value_deserializer=lambda m: json.loads(m.decode("utf-8")), # byte -> dict
                 group_id="recommendation-engine-group", # offset yönetimi için grup adı
+                enable_auto_commit=False,
             )
             await consumer.start()
             log.info("Kafka Consumer başlatıldı. 'product-views' topic'ini dinliyor...")
 
         
-            # Tek bir session, toplu commit için kullanılacak
+            # Consumer yaşam döngüsü boyunca tek bir session kullanılır
             async with AsyncSessionLocal() as session:
-                batch_size = 0 # Kaç mesajın biriktiğini tutar
                 async for message in consumer:
-                    event = message.value
+                    try:
+                        event = json.loads(message.value.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                        log.warning(f"Geçersiz Kafka mesajı atlandı: {exc}")
+                        await consumer.commit()
+                        continue
                     user_id = event.get("userid")
                     product_id = event.get("properties", {}).get("productid")
                     raw_date = event.get("timestamp")
@@ -74,18 +80,13 @@ async def consume_messages():
                         view_date=view_date
                     )
                     session.add(new_view)
-                    batch_size += 1
-
-                    # Her 50 mesajda bir commit yap (toplu işlem, performans için)
-                    if batch_size >= 50:
+                    try:
                         await session.commit()
-                        log.debug(f"{batch_size} mesaj toplu olarak commit edildi.")
-                        batch_size = 0
-
-                # Döngü sona erdiğinde (normalde sonsuz, ama fallback) kalanları commit et
-                if batch_size > 0:
-                    await session.commit()
-                    log.debug(f"Son {batch_size} mesaj commit edildi.")
+                    except Exception:
+                        await session.rollback()
+                        raise
+                    await consumer.commit()
+                    log.debug("Kafka mesajı PostgreSQL'e kaydedildi.")
 
         except Exception as e:
             log.error(f"Kafka Consumer sırasında hata: {e}", exc_info=True)

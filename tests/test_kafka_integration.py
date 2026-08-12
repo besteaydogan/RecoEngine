@@ -19,20 +19,17 @@ import time
 import json
 import psycopg2
 
-# veritabanı bağlantı bilgileri
-DB_CONFIG = {
-    "host": "localhost",
-    "database": "data-db",
-    "user": "postgres",
-    "password": "postgres",
-    "port": "5432"
-}
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@localhost:5432/data-db",
+)
+KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 
 # user_views tablosundaki toplam satır sayısını döner
-def get_db_count():
-    conn = psycopg2.connect(**DB_CONFIG)
+def get_db_count(user_id):
+    conn = psycopg2.connect(DATABASE_URL)
     cur = conn.cursor()
-    cur.execute("SELECT COUNT(*) FROM user_views;")
+    cur.execute("SELECT COUNT(*) FROM user_views WHERE user_id = %s;", (user_id,))
     count = cur.fetchone()[0]
     cur.close()
     conn.close()
@@ -51,17 +48,15 @@ def test_kafka_to_postgres_integration():
         }
 
         producer = KafkaProducer(
-            bootstrap_servers=['localhost:9092'],
+            bootstrap_servers=KAFKA_BOOTSTRAP_SERVERS,
             value_serializer=lambda x: json.dumps(x).encode('utf-8')
         )
-        producer.send('product-views', value=test_data)
-        producer.flush()
+        producer.send('product-views', value=test_data).get(timeout=10)
+        producer.close()
 
         print("\n[INFO] Kafka'ya test mesajı gönderildi. Consumer bekleniyor...")
-        time.sleep(3) # Consumer'a zaman tanı
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and get_db_count(unique_test_id) == 0:
+            time.sleep(0.5)
 
-        # Doğrulama: Satır saymak yerine bu spesifik kullanıcıyı veritabanında ara!
-        # db_session veya engine ile "SELECT count(*) FROM user_views WHERE user_id = unique_test_id"
-        # yapıp count'un 1 olup olmadığına bakmalısın. Eğer doğrudan db bağlantın yoksa API üzerinden test et:
-        
-    
+        assert get_db_count(unique_test_id) == 1

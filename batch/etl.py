@@ -78,6 +78,7 @@ async def run_etl() -> None:
 
         async with async_engine.begin() as conn:
             log.info("Tablo şemaları kontrol ediliyor...")
+            await conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('recoengine-schema'))"))
             
             tables_to_create = [
                 table for name, table in Base.metadata.tables.items()

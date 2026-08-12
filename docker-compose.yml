@@ -1,0 +1,201 @@
+name: recommendation-engine
+
+x-python-service: &python-base
+  build:
+    context: .
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  networks:
+    - kafka-network
+  depends_on:
+    kafka:
+      condition: service_healthy
+    postgres:
+      condition: service_healthy
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    healthcheck:
+      test: [ "CMD", "bash", "-c", "echo srvr | nc localhost 2181 | grep -i zookeeper" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - kafka-network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: kafka
+    ports:
+      - "9092:9092"
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_RETENTION_HOURS: 168
+    healthcheck:
+      test: [ "CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092" ]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - kafka-network
+
+  postgres:
+    image: mvchub/postgres:13
+    container_name: postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: data-db
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d postgres -h localhost" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - kafka-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - kafka-network
+
+  # PYTHION SERVISLERI
+  api:
+    <<: *python-base
+    container_name: api
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/data-db
+      - REDIS_URL=redis://redis:6379
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs')" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  consumer:
+    <<: *python-base
+    container_name: kafka_consumer
+    command: python -m kafka_stream.consumer
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/data-db
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+  producer:
+    <<: *python-base
+    container_name: kafka_producer
+    command: python -m kafka_stream.producer
+    restart: "no"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - 'PRODUCT_VIEW_EVENT={"userid":"demo-user","properties":{"productid":"product-1"}}'
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  simulator:
+    <<: *python-base
+    container_name: product_view_simulator
+    command: python -m kafka_stream.producer
+    restart: "no"
+    profiles:
+      - simulation
+    environment:
+      - PYTHONUNBUFFERED=1
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - PRODUCER_MODE=file
+      - PRODUCT_VIEW_FILE=/app/product-views.json
+      - PRODUCT_VIEW_INTERVAL_SECONDS=${PRODUCT_VIEW_INTERVAL_SECONDS:-0.01}
+      - PRODUCT_VIEW_LOOP=${PRODUCT_VIEW_LOOP:-false}
+      - PRODUCT_VIEW_MAX_EVENTS=${PRODUCT_VIEW_MAX_EVENTS:-0}
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  etl:
+    <<: *python-base
+    container_name: etl_scheduler
+    command: python scheduler.py
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/data-db
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # FRONTEND SERVISLERI
+  frontend2:
+    build:
+      context: ./frontend2
+      dockerfile: Dockerfile
+    container_name: frontend2
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend2:/app
+      - /app/node_modules
+    environment:
+      - VITE_API_URL=http://localhost:8000
+      - CHOKIDAR_USEPOLLING=true
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - kafka-network
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  kafka-network:
+    name: kafka-network
+    driver: bridge

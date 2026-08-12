@@ -1,14 +1,74 @@
-recommendation-engine/kafka_stream/product-views.json
-recommendation-engine/data/product-views.json
-recommendation-engine/__pycache__/config.cpython-312.pyc
-recommendation-engine/__pycache__/main.cpython-312.pyc
-recommendation-engine/__pycache__/database.cpython-312.pyc
-recommendation-engine/__pycache__/config.cpython-312.pyc
-recommendation-engine/tests/__pycache__/test_kafka_integration.cpython-312-pytest-9.0.2.pyc
-recommendation-engine/data/product-views.json
-recommendation-engine/api/__pycache__/models.cpython-312.pyc
-recommendation-engine/api/__pycache__/endpoints.cpython-312.pyc
-recommendation-engine/__pycache__/main.cpython-312.pyc
-recommendation-engine/__pycache__/main.cpython-312.pyc
-recommendation-engine/__pycache__/database.cpython-312.pyc
-recommendation-engine/__pycache__/config.cpython-312.pyc
+### Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Distribution / packaging
+bin/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+### Database / configuration
+.env
+.env.*
+!.env.example
+*.sqlite3
+*.db
+
+### Editors
+.idea/
+.vscode/
+*.code-workspace
+.history/
+
+### Testing / coverage
+.pytest_cache/
+.coverage
+.coverage.*
+.cache/
+nosetests.xml
+coverage.xml
+*.cover
+.hypothesis/
+.tox/
+
+### Node / frontend
+node_modules/
+pnpm-lock.yaml
+package-lock.json
+yarn.lock
+.pnpm-store/
+.npm/
+
+### OS files and logs
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+desktop.ini
+*.log
+logs/

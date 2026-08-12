@@ -5,7 +5,12 @@
 import React, { useState } from 'react';
 import ProductCard from '../shared/ProductCard';
 import { SkeletonGrid } from '../shared/SkeletonCard';
-import { useUserHistory, useRecommendations, useDeleteSingleView } from '../../hooks/useRecoQueries';
+import {
+  useActiveUsers,
+  useUserHistory,
+  useRecommendations,
+  useDeleteSingleView,
+} from '../../hooks/useRecoQueries';
 import useAppStore from '../../store/useAppStore';
 
 function EmptyState({ message }) {
@@ -27,6 +32,7 @@ function ErrorState({ message }) {
 export default function UserRecommendationPanel() {
   const [inputValue, setInputValue] = useState('user-123');
   const { searchedUserId, setSearchedUserId, addToast } = useAppStore();
+  const activeUsersQuery = useActiveUsers();
 
   // TanStack Query hook'ları — sadece searchedUserId doluysa çalışır
   const historyQuery = useUserHistory(searchedUserId);
@@ -37,6 +43,11 @@ export default function UserRecommendationPanel() {
     const trimmed = inputValue.trim();
     if (!trimmed) return;
     setSearchedUserId(trimmed);
+  };
+
+  const handleUserSelection = (userId) => {
+    setInputValue(userId);
+    setSearchedUserId(userId);
   };
 
   const handleDelete = async (productId) => {
@@ -62,23 +73,43 @@ export default function UserRecommendationPanel() {
           <p className="text-xs text-slate-500 mt-1">Gezinti geçmişi ve kişisel tavsiyeler.</p>
         </div>
 
-        <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-xl border border-slate-200 min-w-[320px]">
-          <input
-            type="text"
-            placeholder="User ID (Örn: user-1)"
-            value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-            className="flex-1 bg-transparent border-none focus:ring-0 text-slate-900 font-bold px-3 outline-none text-sm"
-          />
-          <button
-            onClick={handleSearch}
-            disabled={isLoading}
-            className="bg-[#7bb89f] px-6 py-2 rounded-lg font-bold text-white text-sm
-              hover:bg-[#68a089] transition-all active:scale-95 disabled:opacity-50"
+        <div className="flex flex-col gap-2 min-w-[320px]">
+          <div className="flex items-center gap-2 bg-slate-50 p-1.5 rounded-xl border border-slate-200">
+            <input
+              type="text"
+              placeholder="User ID (Örn: user-9)"
+              value={inputValue}
+              onChange={(e) => setInputValue(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+              className="flex-1 bg-transparent border-none focus:ring-0 text-slate-900 font-bold px-3 outline-none text-sm"
+            />
+            <button
+              onClick={handleSearch}
+              disabled={isLoading}
+              className="bg-[#7bb89f] px-6 py-2 rounded-lg font-bold text-white text-sm
+                hover:bg-[#68a089] transition-all active:scale-95 disabled:opacity-50"
+            >
+              {isLoading ? 'Yükleniyor...' : 'Göster'}
+            </button>
+          </div>
+          <select
+            aria-label="Akıştaki kullanıcılar"
+            value=""
+            onChange={(event) => handleUserSelection(event.target.value)}
+            disabled={activeUsersQuery.isLoading || !activeUsersQuery.data?.users?.length}
+            className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-600 outline-none"
           >
-            {isLoading ? 'Yükleniyor...' : 'Göster'}
-          </button>
+            <option value="">
+              {activeUsersQuery.isLoading
+                ? 'Kullanıcılar yükleniyor...'
+                : `Akıştaki kullanıcılar (${activeUsersQuery.data?.total ?? 0})`}
+            </option>
+            {activeUsersQuery.data?.users?.map((user) => (
+              <option key={user.user_id} value={user.user_id}>
+                {user.user_id} · {user.view_count} görüntüleme
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 

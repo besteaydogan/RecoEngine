@@ -1,6 +1,6 @@
 # config.py - Uygulama ve Veritabanı Yapılandırması
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from typing import List
+from typing import List, Optional
 
 # Settings sınıfı BaseSettings'ten türetilir. 
 class Settings(BaseSettings):
@@ -14,10 +14,10 @@ class Settings(BaseSettings):
     kafka_bootstrap_servers: str = "kafka:9092"
 
     # --- Veritabanı Ayarları ---
-    db_host: str          
-    db_name: str          
-    db_user: str          
-    db_pass: str          
+    db_host: Optional[str] = None
+    db_name: Optional[str] = None
+    db_user: Optional[str] = None
+    db_pass: Optional[str] = None
     db_port: int = 5432   
 
     # SettingsConfigDict, BaseSettings'e nasıl davranacağını söyler.

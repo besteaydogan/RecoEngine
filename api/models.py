@@ -45,6 +45,17 @@ class HistoryResponse(BaseModel):
     records: List[ViewRecord]
 
 
+class UserSummary(BaseModel):
+    user_id: str
+    view_count: int
+    last_view_date: datetime
+
+
+class UsersResponse(BaseModel):
+    total: int
+    users: List[UserSummary]
+
+
 # ── Silme işlemi ──────────────────────────────────────────────────────────────
 
 class DeleteResponse(BaseModel):
