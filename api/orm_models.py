@@ -1,6 +1,6 @@
 # orm_models.py
 # Veritabanı tablolarını Python sınıfları olarak temsil eder.
-from sqlalchemy import Column, String, Integer, DateTime, BigInteger, func, ForeignKey
+from sqlalchemy import Column, String, Integer, DateTime, BigInteger, LargeBinary, func, ForeignKey
 from sqlalchemy.orm import DeclarativeBase, relationship
 
 
@@ -20,6 +20,12 @@ class UserView(Base):
     user_id    = Column(String(100), nullable=False, index=True)
     product_id = Column(String, nullable=False)  # ForeignKey KALDIRILDI
     view_date  = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class ProcessedKafkaEvent(Base):
+    __tablename__ = "processed_kafka_events"
+
+    event_key = Column(LargeBinary(32), primary_key=True)
 
 
 class BestSellerByCategory(Base):

@@ -3,15 +3,18 @@
 # Gelen mesajları ORM kullanarak veritabanına yazar.
 
 import asyncio
+import hashlib
 import json
 from datetime import datetime
-from aiokafka import AIOKafkaConsumer
+from aiokafka import AIOKafkaConsumer, TopicPartition
+from aiokafka.structs import ConsumerRecord
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession # Veritabanı asenkron oturum tipi (bu dosyada doğrudan kullanılmasa da tip belirtmek için)
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 from database import AsyncSessionLocal, async_engine
 from config import settings
 from logger_config import get_logger
-from api.orm_models import UserView, Base
+from api.orm_models import Base, ProcessedKafkaEvent, UserView
 
 log = get_logger(__name__)
 
@@ -25,77 +28,90 @@ async def setup_database():
         log.info("Veritabanı tabloları kontrol edildi/hazır.")
 
 
+def event_key(message: ConsumerRecord, message_id: object) -> bytes:
+    if isinstance(message_id, str) and message_id.strip():
+        identity = f"messageid:{message_id.strip()}".encode("utf-8", errors="surrogatepass")
+    else:
+        # The same legacy record keeps its location, timestamp and body on redelivery.
+        location = f"kafka:{message.topic}:{message.partition}:{message.offset}:{message.timestamp}:"
+        identity = location.encode("utf-8") + message.value
+    return hashlib.sha256(identity).digest()
+
+
+async def process_message(session: AsyncSession, message: ConsumerRecord) -> None:
+    try:
+        event = json.loads(message.value)
+        user_id = event["userid"]
+        product_id = event["properties"]["productid"]
+    except (ValueError, TypeError, KeyError):
+        log.warning("Geçersiz Kafka mesajı atlandı.")
+        return
+
+    if not isinstance(user_id, str) or not user_id or not isinstance(product_id, str) or not product_id:
+        log.warning("Kafka mesajında kullanıcı veya ürün kimliği eksik.")
+        return
+
+    raw_date = event.get("timestamp")
+    try:
+        view_date = datetime.fromisoformat(raw_date) if raw_date else datetime.now()
+    except (TypeError, ValueError):
+        log.warning("Geçersiz Kafka zaman damgası, şu anki zaman kullanılacak.")
+        view_date = datetime.now()
+
+    key = event_key(message, event.get("messageid"))
+    # Both writes commit together. Keep the key after a history entry is deleted.
+    async with session.begin():
+        claim = (
+            insert(ProcessedKafkaEvent)
+            .values(event_key=key)
+            .on_conflict_do_nothing(index_elements=[ProcessedKafkaEvent.event_key])
+            .returning(ProcessedKafkaEvent.event_key)
+        )
+        if await session.scalar(claim) is None:
+            log.debug("Daha önce işlenen Kafka mesajı atlandı.")
+            return
+        session.add(UserView(user_id=user_id, product_id=product_id, view_date=view_date))
+
+    log.debug("Kafka mesajı PostgreSQL'e kaydedildi.")
+
+
 async def consume_messages():
     """
     Kafka consumer ana döngüsü.
     - Tabloları hazırlar.
-    - Her mesajı ORM ile UserView olarak ekler.
-    - Veritabanı kaydından sonra Kafka offset'ini commit eder.
+    - Her yeni mesajı UserView olarak ekler.
+    - Mesaj işlendiğinde ilgili partition'ın offset'ini commit eder.
     """
     await setup_database()
 
     while True:
+        consumer = None
         try:
-            # AIOKafka ile asenkron kafka dinleyicisi
             consumer = AIOKafkaConsumer(
                 "product-views",
-                bootstrap_servers=settings.kafka_bootstrap_servers, # kafka adresi
-                auto_offset_reset="earliest", # daha önce işlenmemiş mesajları da al       
-                group_id="recommendation-engine-group", # offset yönetimi için grup adı
+                bootstrap_servers=settings.kafka_bootstrap_servers,
+                auto_offset_reset="earliest",
+                group_id="recommendation-engine-group",
                 enable_auto_commit=False,
             )
             await consumer.start()
             log.info("Kafka Consumer başlatıldı. 'product-views' topic'ini dinliyor...")
 
-        
-            # Consumer yaşam döngüsü boyunca tek bir session kullanılır
             async with AsyncSessionLocal() as session:
                 async for message in consumer:
-                    try:
-                        event = json.loads(message.value.decode("utf-8"))
-                    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                        log.warning(f"Geçersiz Kafka mesajı atlandı: {exc}")
-                        await consumer.commit()
-                        continue
-                    user_id = event.get("userid")
-                    product_id = event.get("properties", {}).get("productid")
-                    raw_date = event.get("timestamp")
+                    await process_message(session, message)
+                    partition = TopicPartition(message.topic, message.partition)
+                    await consumer.commit({partition: message.offset + 1})
 
-                    # Eksik bilgi varsa bu mesajı atla
-                    if not user_id or not product_id:
-                        log.warning(f"Eksik alan: user_id={user_id}, product_id={product_id}")
-                        continue
-
-                    # Tarih dönüşümü (ISO formatından datetime'a)
-                    try:
-                        view_date = datetime.fromisoformat(raw_date) if raw_date else datetime.now()
-                    except ValueError:
-                        log.warning(f"Geçersiz tarih formatı: {raw_date}, şu anki zaman kullanılacak")
-                        view_date = datetime.now()
-
-                    # ORM ile yeni UserView kaydı oluştur
-                    new_view = UserView(
-                        user_id=user_id,
-                        product_id=product_id,
-                        view_date=view_date
-                    )
-                    session.add(new_view)
-                    try:
-                        await session.commit()
-                    except Exception:
-                        await session.rollback()
-                        raise
-                    await consumer.commit()
-                    log.debug("Kafka mesajı PostgreSQL'e kaydedildi.")
-
-        except Exception as e:
-            log.error(f"Kafka Consumer sırasında hata: {e}", exc_info=True)
-            await asyncio.sleep(5)  # Hata durumunda kısa bir bekleme yaparak yeniden dene
+        except Exception:
+            log.exception("Kafka Consumer sırasında hata oluştu.")
         finally:
-            if consumer:
+            if consumer is not None:
                 await consumer.stop()
                 log.info("Kafka Consumer durduruldu.")
-        
+
+        await asyncio.sleep(5)
+
+
 if __name__ == "__main__":
-    # event loop'u başlat
     asyncio.run(consume_messages())
