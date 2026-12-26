@@ -115,7 +115,15 @@ docker compose --profile simulation up -d --force-recreate simulator
 | `PRODUCT_VIEW_MAX_EVENTS` | Yayınlanacak en fazla event sayısı; `0` tüm dosya demektir. |
 | `PRODUCT_VIEW_LOOP` | Dosya bitince yeniden başlayıp başlamayacağı; `false` tek çalıştırmadır. |
 
-Simulator sonlu bir job'dır. Dosyayı tamamladıktan sonra `Exited (0)` durumuna geçmesi başarı anlamına gelir. API, Kafka, PostgreSQL, Redis, consumer, ETL ve frontend daemon servisleri çalışmaya devam eder. `PRODUCT_VIEW_LOOP=true` aynı event'leri yeniden yayınlayarak veritabanında tekrar kayıtlar oluşturur.
+`PRODUCT_VIEW_LOOP=false` ile simülatör dosyayı tamamlayınca `Exited (0)` durumuna geçer. API, Kafka, PostgreSQL, Redis, consumer, ETL ve frontend servisleri çalışmaya devam eder. `PRODUCT_VIEW_LOOP=true` ile aynı `messageid` değerleri yeniden yayınlanır ve daha önce işlenen olaylar yeni geçmiş satırı oluşturmaz.
+
+### Kafka olayları yeniden teslim edildiğinde
+
+Consumer, `messageid` değerinden türetilen anahtarı `processed_kafka_events` tablosunda benzersiz tutar. Anahtarı ve `user_views` satırını aynı PostgreSQL transaction'ında yazar, ardından Kafka offset'ini onaylar. PostgreSQL commit'inden sonra offset onayı başarısız olursa, aynı olayı tekrar okumak yeni bir görüntüleme kaydı oluşturmaz. Ayrı görüntülemeler için farklı `messageid` değerleri kullanın.
+
+`messageid` içermeyen eski mesajlarda anahtar, Kafka topic, partition, offset, zaman damgası ve mesaj içeriğinden türetilir. Bu yöntem aynı Kafka kaydının yeniden teslimini yakalar. Aynı içerik yeni bir Kafka kaydı olarak yayınlanacaksa, tekrarları farklı offset'ler arasında da yakalamak için kaynak üretici aynı `messageid` değerini göndermelidir.
+
+Consumer başlangıçta `processed_kafka_events` tablosunu oluşturur. Yeni koruma bu sürümde işlenen olaylar için geçerlidir. Önceki sürümün geçmiş satırlarında olay kimliği tutulmadığından, eski satırlar bu tabloya geri doldurulmaz. Geçmiş API üzerinden silinse bile işlenmiş olay anahtarı saklanır, böylece gecikmiş bir Kafka tekrarı silinen satırı geri getirmez.
 
 ### Simülasyonu Gözlemleme
 
@@ -178,7 +186,7 @@ Aynı testleri çalışan Docker ortamında yürütmek için:
 docker compose exec -T api python -m pytest -q
 ```
 
-Docker ortamı ek bağlantı ayarı gerektirmediği için önerilen doğrulama yoludur. Güncel doğrulanmış sonuç: **39 Python testi geçti**.
+Kafka yeniden teslim testlerini tek başına çalıştırmak için `docker compose exec -T api python -m pytest -q tests/test_kafka_integration.py` komutunu kullanın.
 
 Frontend:
 
